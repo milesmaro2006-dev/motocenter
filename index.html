@@ -1,0 +1,1814 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0a0e1a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>MotoCenter — ورشة الموتوسيكلات</title>
+<link rel="manifest" href='data:application/manifest+json,{"name":"MotoCenter","short_name":"MotoCenter","start_url":"./","display":"standalone","background_color":"%230a0e1a","theme_color":"%230a0e1a","orientation":"portrait","icons":[{"src":"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Crect width=%27100%27 height=%27100%27 fill=%27%230a0e1a%27 rx=%2720%27/%3E%3Ctext x=%2750%27 y=%2765%27 font-size=%2750%27 text-anchor=%27middle%27%3E%F0%9F%8F%8D%EF%B8%8F%3C/text%3E%3C/svg%3E","sizes":"192x192","type":"image/svg+xml"}]}'>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+/* ============ الأساسيات ============ */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  font-family: 'Segoe UI', Tahoma, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root {
+  --primary: #6366f1;
+  --primary-light: #818cf8;
+  --primary-dark: #4f46e5;
+  --success: #10b981;
+  --success-light: #34d399;
+  --warning: #f59e0b;
+  --warning-light: #fbbf24;
+  --danger: #ef4444;
+  --danger-light: #f87171;
+  --purple: #a855f7;
+  --cyan: #06b6d4;
+  --bg: #0a0e1a;
+  --bg-secondary: #0f1729;
+  --card: rgba(30, 41, 59, 0.7);
+  --card-hover: rgba(51, 65, 85, 0.8);
+  --border: rgba(148, 163, 184, 0.15);
+  --border-strong: rgba(148, 163, 184, 0.3);
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
+}
+
+body {
+  background: 
+    radial-gradient(circle at 20% 0%, rgba(99, 102, 241, 0.15) 0%, transparent 50%),
+    radial-gradient(circle at 80% 100%, rgba(168, 85, 247, 0.1) 0%, transparent 50%),
+    var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  padding: 14px;
+  padding-bottom: 100px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* ============ الشاشات ============ */
+.screen { display: none; }
+.screen.active { display: block; animation: fadeInUp 0.35s ease; }
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(15px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ============ الهيدر ============ */
+.header {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(168, 85, 247, 0.15));
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  padding: 24px 20px;
+  border-radius: 20px;
+  margin-bottom: 16px;
+  text-align: center;
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  position: relative;
+  overflow: hidden;
+}
+
+.header::before {
+  content: '';
+  position: absolute;
+  top: -50%;
+  left: -50%;
+  width: 200%;
+  height: 200%;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.2) 0%, transparent 60%);
+  animation: rotate 20s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.header h1 {
+  font-size: 24px;
+  font-weight: 800;
+  background: linear-gradient(135deg, #a5b4fc 0%, #c4b5fd 50%, #f0abfc 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  position: relative;
+  z-index: 1;
+  letter-spacing: 0.5px;
+}
+
+.header p {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 8px;
+  position: relative;
+  z-index: 1;
+}
+
+/* ============ الكارد ============ */
+.card {
+  background: var(--card);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-radius: 18px;
+  padding: 18px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
+  transition: all 0.25s ease;
+}
+
+.card:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 32px rgba(0, 0, 0, 0.35);
+}
+
+.card h2 {
+  font-size: 16px;
+  margin-bottom: 14px;
+  color: var(--text);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ============ الأزرار ============ */
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 15px;
+  margin: 8px 0;
+  border: none;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.35);
+  position: relative;
+  overflow: hidden;
+}
+
+.btn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+  transition: left 0.5s;
+}
+
+.btn:hover::before { left: 100%; }
+.btn:active { transform: scale(0.97); }
+
+.btn-success {
+  background: linear-gradient(135deg, var(--success), #059669);
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.35);
+}
+
+.btn-warning {
+  background: linear-gradient(135deg, var(--warning), #d97706);
+  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.35);
+}
+
+.btn-danger {
+  background: linear-gradient(135deg, var(--danger), #dc2626);
+  box-shadow: 0 4px 16px rgba(239, 68, 68, 0.35);
+}
+
+.btn-purple {
+  background: linear-gradient(135deg, var(--purple), #7c3aed);
+  box-shadow: 0 4px 16px rgba(168, 85, 247, 0.35);
+}
+
+.btn-cyan {
+  background: linear-gradient(135deg, var(--cyan), #0891b2);
+  box-shadow: 0 4px 16px rgba(6, 182, 212, 0.35);
+}
+
+.btn-gray {
+  background: linear-gradient(135deg, #475569, #334155);
+  box-shadow: 0 4px 16px rgba(71, 85, 105, 0.3);
+}
+
+.btn-sm {
+  padding: 11px;
+  font-size: 13px;
+  margin: 5px 0;
+  border-radius: 12px;
+}
+
+/* ============ الحقول ============ */
+input, select, textarea {
+  width: 100%;
+  padding: 14px 16px;
+  margin: 6px 0;
+  border-radius: 13px;
+  border: 1.5px solid var(--border);
+  background: rgba(15, 23, 41, 0.8);
+  color: var(--text);
+  font-size: 15px;
+  outline: none;
+  font-family: inherit;
+  transition: all 0.2s ease;
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: var(--primary);
+  background: rgba(15, 23, 41, 0.95);
+  box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.15);
+}
+
+input::placeholder, textarea::placeholder {
+  color: #64748b;
+}
+
+select option {
+  background: var(--bg-secondary);
+  color: var(--text);
+  padding: 10px;
+}
+
+label {
+  font-size: 13px;
+  color: var(--text-muted);
+  display: block;
+  margin-top: 12px;
+  margin-bottom: 4px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+
+/* ============ الإحصائيات ============ */
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.stat {
+  padding: 18px 14px;
+  border-radius: 16px;
+  text-align: center;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s ease;
+}
+
+.stat:active { transform: scale(0.96); }
+
+.stat::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.stat.blue {
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+}
+
+.stat.green {
+  background: linear-gradient(135deg, #10b981, #059669);
+}
+
+.stat.orange {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+}
+
+.stat.red {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+}
+
+.stat.purple {
+  background: linear-gradient(135deg, #a855f7, #7c3aed);
+}
+
+.stat.cyan {
+  background: linear-gradient(135deg, #06b6d4, #0891b2);
+}
+
+.stat .label {
+  font-size: 12px;
+  opacity: 0.95;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.stat .value {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+
+/* ============ العناصر ============ */
+.item {
+  background: rgba(15, 23, 41, 0.7);
+  padding: 14px;
+  border-radius: 14px;
+  margin: 8px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--border);
+  transition: all 0.2s ease;
+}
+
+.item:hover {
+  background: rgba(15, 23, 41, 0.9);
+  border-color: var(--border-strong);
+  transform: translateX(-2px);
+}
+
+.item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-info b {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.item-info small {
+  color: var(--text-muted);
+  font-size: 12px;
+  display: block;
+  margin-top: 2px;
+}
+
+/* ============ أزرار الحذف ============ */
+.del {
+  background: linear-gradient(135deg, var(--danger), #dc2626);
+  color: #fff;
+  border: none;
+  padding: 9px 13px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  transition: all 0.15s ease;
+  box-shadow: 0 3px 12px rgba(239, 68, 68, 0.3);
+}
+
+.del:active { transform: scale(0.92); }
+.del.green {
+  background: linear-gradient(135deg, var(--success), #059669);
+  box-shadow: 0 3px 12px rgba(16, 185, 129, 0.3);
+}
+.del.blue {
+  background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+  box-shadow: 0 3px 12px rgba(99, 102, 241, 0.3);
+}
+.del.purple {
+  background: linear-gradient(135deg, var(--purple), #7c3aed);
+  box-shadow: 0 3px 12px rgba(168, 85, 247, 0.3);
+}
+
+/* ============ Topbar ============ */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.back-btn {
+  background: var(--card);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  font-size: 18px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.back-btn:active {
+  transform: scale(0.92);
+  background: var(--card-hover);
+}
+
+.topbar h2 {
+  flex: 1;
+  font-size: 18px;
+  text-align: center;
+  font-weight: 700;
+}
+
+/* ============ الرسائل ============ */
+.error {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1.5px solid var(--danger);
+  padding: 13px;
+  border-radius: 12px;
+  margin: 10px 0;
+  text-align: center;
+  font-size: 13px;
+  color: #fca5a5;
+  font-weight: 600;
+}
+
+.success {
+  background: rgba(16, 185, 129, 0.15);
+  border: 1.5px solid var(--success);
+  padding: 13px;
+  border-radius: 12px;
+  margin: 10px 0;
+  text-align: center;
+  font-size: 13px;
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.empty {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 40px 20px;
+  font-size: 14px;
+}
+
+/* ============ Badge ============ */
+.badge {
+  display: inline-block;
+  padding: 4px 11px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.badge.paid { background: var(--success); color: #fff; }
+.badge.unpaid { background: var(--danger); color: #fff; }
+.badge.warn { background: var(--warning); color: #fff; }
+
+/* ============ التصنيفات ============ */
+.cat-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin-bottom: 14px;
+  scrollbar-width: none;
+}
+
+.cat-tabs::-webkit-scrollbar { display: none; }
+
+.cat-tab {
+  background: var(--card);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  padding: 10px 18px;
+  border-radius: 22px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+
+.cat-tab:active { transform: scale(0.95); }
+
+.cat-tab.active {
+  background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+  border-color: var(--primary);
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.4);
+}
+
+/* ============ البحث ============ */
+.search {
+  position: relative;
+  margin-bottom: 14px;
+}
+
+.search input {
+  padding-right: 48px;
+  background: var(--card);
+  backdrop-filter: blur(10px);
+}
+
+.search::before {
+  content: "🔍";
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 17px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ============ أزرار الاتصال ============ */
+.contact-btns {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.contact-btn {
+  flex: 1;
+  padding: 12px;
+  border-radius: 12px;
+  border: none;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+  text-decoration: none;
+  text-align: center;
+  transition: transform 0.15s;
+}
+
+.contact-btn:active { transform: scale(0.95); }
+
+.contact-btn.whatsapp {
+  background: linear-gradient(135deg, #25D366, #128C7E);
+  box-shadow: 0 4px 15px rgba(37, 211, 102, 0.3);
+}
+
+.contact-btn.call {
+  background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+  box-shadow: 0 4px 15px rgba(99, 102, 241, 0.3);
+}
+
+/* ============ Navbar ============ */
+.navbar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: rgba(10, 14, 26, 0.95);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  padding: 8px 4px;
+  display: flex;
+  justify-content: space-around;
+  border-top: 1px solid var(--border-strong);
+  z-index: 100;
+  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.4);
+}
+
+.navbar a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: var(--text-muted);
+  text-decoration: none;
+  font-size: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  transition: all 0.2s ease;
+  flex: 1;
+  max-width: 70px;
+}
+
+.navbar a span:first-child {
+  font-size: 22px;
+  margin-bottom: 3px;
+  transition: transform 0.2s ease;
+}
+
+.navbar a.active {
+  color: var(--primary-light);
+  background: rgba(99, 102, 241, 0.15);
+}
+
+.navbar a.active span:first-child {
+  transform: scale(1.15);
+}
+
+.navbar a:active { transform: scale(0.95); }
+
+/* ============ Toast ============ */
+.toast {
+  position: fixed;
+  bottom: 110px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: linear-gradient(135deg, var(--success), #059669);
+  color: #fff;
+  padding: 14px 26px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 700;
+  z-index: 9999;
+  animation: toastAnim 2.5s ease;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+@keyframes toastAnim {
+  0% { opacity: 0; transform: translate(-50%, 20px); }
+  15% { opacity: 1; transform: translate(-50%, 0); }
+  85% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, -10px); }
+}
+
+/* ============ QR Modal ============ */
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+  display: none;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+  padding: 20px;
+}
+
+.modal.show { display: flex; animation: fadeInUp 0.25s; }
+
+.modal-content {
+  background: #fff;
+  padding: 28px;
+  border-radius: 24px;
+  text-align: center;
+  max-width: 92%;
+  max-height: 90vh;
+  overflow: auto;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+}
+
+.modal-content h3 {
+  color: #0f172a;
+  margin-bottom: 18px;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.qr-container {
+  background: #fff;
+  padding: 16px;
+  border-radius: 14px;
+  display: inline-block;
+  margin: 12px 0;
+  border: 2px dashed #cbd5e1;
+}
+
+.modal-close {
+  margin-top: 18px;
+  padding: 13px 32px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+  color: #fff;
+  border: none;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s;
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.35);
+}
+
+.modal-close:active { transform: scale(0.95); }
+
+/* ============ Scanner ============ */
+#reader {
+  width: 100%;
+  max-width: 400px;
+  margin: auto;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 2px solid var(--border-strong);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+}
+
+/* ============ تفاصيل الدين ============ */
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  gap: 12px;
+}
+
+.detail-row:last-child { border-bottom: none; }
+.detail-row span:first-child {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.detail-row span:last-child {
+  color: var(--text);
+  font-weight: 700;
+  text-align: left;
+}
+</style>
+</head>
+<body>
+
+<!-- شاشة الدخول -->
+<div class="screen active" id="login-screen">
+  <div class="header">
+    <h1>🏍️ MotoCenter</h1>
+    <p>نظام إدارة ورشة الموتوسيكلات</p>
+  </div>
+  <div class="card">
+    <h2>🔐 تسجيل الدخول</h2>
+    <div id="login-error"></div>
+    <label>اسم المستخدم</label>
+    <input id="login-user" placeholder="admin" autocomplete="username">
+    <label>كلمة المرور</label>
+    <input id="login-pass" type="password" placeholder="••••••" autocomplete="current-password">
+    <button class="btn" onclick="doLogin()">دخول</button>
+    <button class="btn btn-success" onclick="showScreen('register')">➕ حساب جديد</button>
+    <p style="text-align:center;font-size:12px;color:#64748b;margin-top:18px;">الافتراضي: admin / admin</p>
+  </div>
+</div>
+
+<!-- شاشة التسجيل -->
+<div class="screen" id="register-screen">
+  <div class="header">
+    <h1>➕ حساب جديد</h1>
+    <p>بياناتك منفصلة تماماً</p>
+  </div>
+  <div class="card">
+    <div id="reg-error"></div>
+    <label>اسم المستخدم</label>
+    <input id="reg-user" placeholder="اسم المستخدم">
+    <label>كلمة المرور</label>
+    <input id="reg-pass" type="password" placeholder="••••••">
+    <label>تأكيد كلمة المرور</label>
+    <input id="reg-pass2" type="password" placeholder="••••••">
+    <button class="btn btn-success" onclick="doRegister()">إنشاء</button>
+    <button class="btn btn-gray" onclick="showScreen('login')">← رجوع</button>
+  </div>
+</div>
+
+<!-- لوحة التحكم -->
+<div class="screen" id="dashboard-screen">
+  <div class="header">
+    <h1>🏍️ MotoCenter</h1>
+    <p id="welcome">مرحباً</p>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="card">
+    <h2>⚡ إجراءات سريعة</h2>
+    <button class="btn btn-success" onclick="openScan('sale')">📷 مسح QR للبيع</button>
+    <button class="btn btn-warning" onclick="openScan('purchase')">📷 مسح QR للشراء</button>
+  </div>
+  <button class="btn btn-blue" onclick="showScreen('products')">📦 المنتجات</button>
+  <button class="btn btn-warning" onclick="showScreen('purchases')">🛒 المشتريات</button>
+  <button class="btn btn-success" onclick="showScreen('sales')">💰 المبيعات</button>
+  <button class="btn" onclick="showScreen('debts')">📒 الشكك والديون</button>
+  <button class="btn btn-purple" onclick="showScreen('backup')">💾 نسخ احتياطي</button>
+  <button class="btn btn-gray" onclick="doLogout()">🚪 خروج</button>
+</div>
+
+<!-- المنتجات -->
+<div class="screen" id="products-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('dashboard')">→</button>
+    <h2>📦 المنتجات</h2>
+    <button class="back-btn" onclick="showScreen('add-product')">+</button>
+  </div>
+  <div class="search">
+    <input id="prod-search" placeholder="بحث بالاسم أو الباركود..." oninput="renderProducts()">
+  </div>
+  <div class="cat-tabs" id="cat-tabs"></div>
+  <div class="card" style="padding:10px;">
+    <button class="btn btn-sm btn-gray" onclick="showScreen('add-category')">➕ إضافة تصنيف</button>
+  </div>
+  <div id="products-list"></div>
+</div>
+
+<!-- إضافة/تعديل منتج -->
+<div class="screen" id="add-product-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('products')">→</button>
+    <h2 id="product-form-title">➕ منتج جديد</h2>
+    <div style="width:46px;"></div>
+  </div>
+  <div class="card">
+    <div id="prod-error"></div>
+    <label>اسم المنتج *</label>
+    <input id="p-name" placeholder="مثال: فرامل هوندا">
+    <label>التصنيف</label>
+    <select id="p-cat"></select>
+    <label>سعر الشراء *</label>
+    <input id="p-pp" type="number" step="0.01" placeholder="0">
+    <label>سعر البيع *</label>
+    <input id="p-sp" type="number" step="0.01" placeholder="0">
+    <label>الكمية</label>
+    <input id="p-qty" type="number" placeholder="0">
+    <label>الباركود / QR (اختياري)</label>
+    <input id="p-code" placeholder="اتركه فارغ للتوليد التلقائي">
+    <label>ملاحظات</label>
+    <textarea id="p-notes" rows="2" placeholder="تفاصيل إضافية..."></textarea>
+    <button class="btn" onclick="saveProduct()">💾 حفظ</button>
+    <button class="btn btn-purple" id="print-qr-btn" style="display:none;" onclick="showQR(currentEditProductId)">🖨️ طباعة QR</button>
+  </div>
+</div>
+
+<!-- إضافة تصنيف -->
+<div class="screen" id="add-category-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('products')">→</button>
+    <h2>🗂️ التصنيفات</h2>
+    <div style="width:46px;"></div>
+  </div>
+  <div class="card">
+    <label>اسم التصنيف</label>
+    <input id="cat-name" placeholder="مثال: فرامل">
+    <button class="btn" onclick="addCategory()">➕ إضافة</button>
+  </div>
+  <div id="cats-list"></div>
+</div>
+
+<!-- المشتريات -->
+<div class="screen" id="purchases-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('dashboard')">→</button>
+    <h2>🛒 المشتريات</h2>
+    <button class="back-btn" onclick="showScreen('add-purchase')">+</button>
+  </div>
+  <div id="purchases-list"></div>
+</div>
+
+<!-- إضافة مشتريات -->
+<div class="screen" id="add-purchase-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('purchases')">→</button>
+    <h2>🛒 شراء جديد</h2>
+    <div style="width:46px;"></div>
+  </div>
+  <div class="card">
+    <label>المنتج</label>
+    <select id="pu-product" onchange="fillPrice('pu')"></select>
+    <label>الكمية</label>
+    <input id="pu-qty" type="number" placeholder="0">
+    <label>سعر الوحدة (شراء)</label>
+    <input id="pu-price" type="number" step="0.01" placeholder="0">
+    <label>المورد (اختياري)</label>
+    <input id="pu-supplier" placeholder="اسم المورد">
+    <label>ملاحظات</label>
+    <textarea id="pu-notes" rows="2"></textarea>
+    <button class="btn btn-warning" onclick="addPurchase()">تسجيل الشراء</button>
+  </div>
+</div>
+
+<!-- المبيعات -->
+<div class="screen" id="sales-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('dashboard')">→</button>
+    <h2>💰 المبيعات</h2>
+    <button class="back-btn" onclick="showScreen('add-sale')">+</button>
+  </div>
+  <div id="sales-list"></div>
+</div>
+
+<!-- إضافة مبيعات -->
+<div class="screen" id="add-sale-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('sales')">→</button>
+    <h2>💰 بيع جديد</h2>
+    <div style="width:46px;"></div>
+  </div>
+  <div class="card">
+    <label>المنتج</label>
+    <select id="s-product" onchange="fillPrice('s')"></select>
+    <label>الكمية</label>
+    <input id="s-qty" type="number" placeholder="0">
+    <label>سعر الوحدة (بيع)</label>
+    <input id="s-price" type="number" step="0.01" placeholder="0">
+    <label>اسم العميل</label>
+    <input id="s-customer" placeholder="اسم العميل">
+    <label>رقم التليفون</label>
+    <input id="s-phone" type="tel" placeholder="01xxxxxxxxx">
+    <label>ملاحظات</label>
+    <textarea id="s-notes" rows="2"></textarea>
+    <button class="btn btn-success" onclick="addSale()">تسجيل البيع</button>
+  </div>
+</div>
+
+<!-- الشكك والديون -->
+<div class="screen" id="debts-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('dashboard')">→</button>
+    <h2>📒 الشكك والديون</h2>
+    <button class="back-btn" onclick="showScreen('add-debt')">+</button>
+  </div>
+  <div id="debts-list"></div>
+</div>
+
+<!-- إضافة دين -->
+<div class="screen" id="add-debt-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('debts')">→</button>
+    <h2>📒 شك جديد</h2>
+    <div style="width:46px;"></div>
+  </div>
+  <div class="card">
+    <label>اسم العميل *</label>
+    <input id="d-name" placeholder="اسم العميل">
+    <label>رقم التليفون</label>
+    <input id="d-phone" type="tel" placeholder="01xxxxxxxxx">
+    <label>المبلغ *</label>
+    <input id="d-amt" type="number" step="0.01" placeholder="0">
+    <label>نوع الموتوسيكل</label>
+    <input id="d-bike" placeholder="مثال: هوندا 125">
+    <label>تفاصيل الشك</label>
+    <textarea id="d-desc" rows="3" placeholder="مثال: خد فرامل + فلتر زيت..."></textarea>
+    <label>تاريخ السداد المتوقع</label>
+    <input id="d-due" type="date">
+    <button class="btn btn-danger" onclick="addDebt()">إضافة الشك</button>
+  </div>
+</div>
+
+<!-- تفاصيل دين -->
+<div class="screen" id="debt-detail-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('debts')">→</button>
+    <h2>📋 تفاصيل الشك</h2>
+    <div style="width:46px;"></div>
+  </div>
+  <div id="debt-detail-content"></div>
+</div>
+
+<!-- نسخ احتياطي -->
+<div class="screen" id="backup-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="showScreen('dashboard')">→</button>
+    <h2>💾 النسخ الاحتياطي</h2>
+    <div style="width:46px;"></div>
+  </div>
+  <div class="card">
+    <h2>📤 تصدير البيانات</h2>
+    <p style="font-size:12px;color:#94a3b8;margin-bottom:12px;">حمل نسخة من كل بياناتك كملف، ارفعه في Google Drive أو WhatsApp</p>
+    <button class="btn btn-success" onclick="exportData()">⬇️ تحميل نسخة احتياطية</button>
+  </div>
+  <div class="card">
+    <h2>📥 استيراد البيانات</h2>
+    <p style="font-size:12px;color:#94a3b8;margin-bottom:12px;">لو غيرت الموبايل، ارفع النسخة هنا</p>
+    <input type="file" id="import-file" accept=".json" style="margin-bottom:10px;">
+    <button class="btn btn-warning" onclick="importData()">⬆️ استيراد</button>
+  </div>
+  <div class="card">
+    <h2>🔄 نقل بين الحسابات</h2>
+    <p style="font-size:12px;color:#94a3b8;margin-bottom:12px;">انقل كل منتجاتك ومبيعاتك لحساب تاني</p>
+    <label>من حساب</label>
+    <select id="transfer-from"></select>
+    <label>إلى حساب</label>
+    <select id="transfer-to"></select>
+    <button class="btn" onclick="transferData()">🔄 نقل</button>
+  </div>
+</div>
+
+<!-- Scanner -->
+<div class="screen" id="scan-screen">
+  <div class="topbar">
+    <button class="back-btn" onclick="closeScanner()">→</button>
+    <h2>📷 مسح QR</h2>
+    <div style="width:46px;"></div>
+  </div>
+  <div id="reader"></div>
+  <div id="scan-result" style="margin-top:16px;"></div>
+</div>
+
+<!-- Navbar -->
+<div class="navbar" id="navbar" style="display:none;">
+  <a href="#" onclick="navigate('dashboard')" data-nav="dashboard"><span>🏠</span><span>الرئيسية</span></a>
+  <a href="#" onclick="navigate('products')" data-nav="products"><span>📦</span><span>المنتجات</span></a>
+  <a href="#" onclick="navigate('sales')" data-nav="sales"><span>💰</span><span>المبيعات</span></a>
+  <a href="#" onclick="navigate('debts')" data-nav="debts"><span>📒</span><span>الشكك</span></a>
+  <a href="#" onclick="navigate('scan')" data-nav="scan"><span>📷</span><span>سكانر</span></a>
+</div>
+
+<!-- Modal QR -->
+<div class="modal" id="qr-modal">
+  <div class="modal-content">
+    <h3 id="qr-title">QR المنتج</h3>
+    <div class="qr-container" id="qr-container"></div>
+    <p id="qr-info" style="color:#64748b;font-size:12px;margin-top:12px;"></p>
+    <button class="modal-close" onclick="closeQR()">إغلاق</button>
+    <button class="modal-close" style="background:linear-gradient(135deg,#10b981,#059669);" onclick="printQR()">🖨️ طباعة</button>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script>
+// ============================================================
+// قاعدة البيانات (localStorage)
+// ============================================================
+const DB = {
+  get(k, d = null) {
+    try { return JSON.parse(localStorage.getItem('bw_' + k)) ?? d; }
+    catch { return d; }
+  },
+  set(k, v) { localStorage.setItem('bw_' + k, JSON.stringify(v)); },
+  remove(k) { localStorage.removeItem('bw_' + k); }
+};
+
+// تهيئة أول مرة
+if (!DB.get('users')) {
+  DB.set('users', [{ username: 'admin', password: 'admin' }]);
+  DB.set('data_admin', {
+    categories: ['فرامل', 'زيوت', 'فلاتر', 'إطارات', 'كهرباء', 'موتور', 'أخرى'],
+    products: [], purchases: [], sales: [], debts: [],
+    nextId: { product: 1, purchase: 1, sale: 1, debt: 1 }
+  });
+}
+
+let currentUser = null;
+let userData = null;
+let currentEditProductId = null;
+let currentDebtId = null;
+let scanner = null;
+let scanMode = 'view';
+
+// ============================================================
+// أدوات مساعدة
+// ============================================================
+function toast(msg, type = 'success') {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.textContent = msg;
+  if (type === 'error') t.style.background = 'linear-gradient(135deg,#ef4444,#dc2626)';
+  document.getElementById('toast-container').appendChild(t);
+  setTimeout(() => t.remove(), 2500);
+}
+
+function now() {
+  const d = new Date();
+  return {
+    date: d.toLocaleDateString('ar-EG'),
+    time: d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+    full: d.toLocaleString('ar-EG'),
+    iso: d.toISOString()
+  };
+}
+
+function nextId(type) {
+  const id = userData.nextId[type] || 1;
+  userData.nextId[type] = id + 1;
+  return id;
+}
+
+function saveUser() {
+  if (currentUser && userData) DB.set('data_' + currentUser, userData);
+}
+
+// ============================================================
+// التنقل
+// ============================================================
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  const el = document.getElementById(name + '-screen');
+  if (el) el.classList.add('active');
+  window.scrollTo(0, 0);
+
+  document.querySelectorAll('.navbar a').forEach(a => {
+    a.classList.toggle('active', a.dataset.nav === name);
+  });
+
+  if (name === 'dashboard') renderDashboard();
+  if (name === 'products') { renderCategories(); renderProducts(); }
+  if (name === 'add-category') renderCatList();
+  if (name === 'add-product') prepareProductForm();
+  if (name === 'purchases') renderPurchases();
+  if (name === 'add-purchase') fillProductSelect('pu-product', 'purchase');
+  if (name === 'sales') renderSales();
+  if (name === 'add-sale') fillProductSelect('s-product', 'sale');
+  if (name === 'debts') renderDebts();
+  if (name === 'backup') renderTransferSelects();
+}
+
+function navigate(name) {
+  showScreen(name === 'scan' ? 'scan-screen' : name);
+  if (name === 'scan') openScan('view');
+}
+
+// ============================================================
+// تسجيل الدخول والتسجيل
+// ============================================================
+function doLogin() {
+  const u = document.getElementById('login-user').value.trim();
+  const p = document.getElementById('login-pass').value;
+  const users = DB.get('users', []);
+  const found = users.find(x => x.username === u && x.password === p);
+
+  if (found) {
+    currentUser = u;
+    userData = DB.get('data_' + u, null);
+    if (!userData) {
+      userData = { categories: [], products: [], purchases: [], sales: [], debts: [], nextId: { product: 1, purchase: 1, sale: 1, debt: 1 } };
+      DB.set('data_' + u, userData);
+    }
+    if (!userData.categories) userData.categories = ['أخرى'];
+    if (!userData.nextId) userData.nextId = { product: 1, purchase: 1, sale: 1, debt: 1 };
+
+    document.getElementById('login-error').innerHTML = '';
+    document.getElementById('welcome').textContent = `مرحباً ${u} 👋`;
+    document.getElementById('navbar').style.display = 'flex';
+    showScreen('dashboard');
+  } else {
+    document.getElementById('login-error').innerHTML = '<div class="error">❌ بيانات غير صحيحة</div>';
+  }
+}
+
+function doLogout() {
+  if (!confirm('خروج؟')) return;
+  currentUser = null;
+  userData = null;
+  document.getElementById('navbar').style.display = 'none';
+  document.getElementById('login-user').value = '';
+  document.getElementById('login-pass').value = '';
+  showScreen('login');
+}
+
+function doRegister() {
+  const u = document.getElementById('reg-user').value.trim();
+  const p = document.getElementById('reg-pass').value;
+  const p2 = document.getElementById('reg-pass2').value;
+  const err = document.getElementById('reg-error');
+
+  if (!u || !p) { err.innerHTML = '<div class="error">❌ املأ الحقول</div>'; return; }
+  if (u.length < 3) { err.innerHTML = '<div class="error">❌ الاسم 3 أحرف على الأقل</div>'; return; }
+  if (p.length < 4) { err.innerHTML = '<div class="error">❌ كلمة المرور 4 أحرف على الأقل</div>'; return; }
+  if (p !== p2) { err.innerHTML = '<div class="error">❌ كلمتا المرور غير متطابقتين</div>'; return; }
+
+  const users = DB.get('users', []);
+  if (users.find(x => x.username === u)) { err.innerHTML = '<div class="error">❌ الاسم موجود</div>'; return; }
+
+  users.push({ username: u, password: p });
+  DB.set('users', users);
+  DB.set('data_' + u, { categories: ['فرامل', 'زيوت', 'فلاتر', 'أخرى'], products: [], purchases: [], sales: [], debts: [], nextId: { product: 1, purchase: 1, sale: 1, debt: 1 } });
+
+  err.innerHTML = '<div class="success">✅ تم! جاري التحويل...</div>';
+  setTimeout(() => {
+    document.getElementById('reg-user').value = '';
+    document.getElementById('reg-pass').value = '';
+    document.getElementById('reg-pass2').value = '';
+    err.innerHTML = '';
+    document.getElementById('login-user').value = u;
+    showScreen('login');
+  }, 1200);
+}
+
+// ============================================================
+// لوحة التحكم
+// ============================================================
+function renderDashboard() {
+  if (!userData) return;
+  const { products, purchases, sales, debts } = userData;
+  const totalSales = sales.reduce((a, b) => a + b.total, 0);
+  const totalPurch = purchases.reduce((a, b) => a + b.total, 0);
+  const totalDebts = debts.filter(d => !d.paid).reduce((a, b) => a + b.amount, 0);
+  const profit = sales.reduce((a, b) => {
+    const p = products.find(x => x.id === b.productId);
+    const cost = p ? p.pp * b.qty : 0;
+    return a + (b.total - cost);
+  }, 0);
+
+  document.getElementById('stats').innerHTML = `
+    <div class="stat blue"><div class="label">📦 منتجات</div><div class="value">${products.length}</div></div>
+    <div class="stat green"><div class="label">💰 مبيعات</div><div class="value">${totalSales.toFixed(0)}ج</div></div>
+    <div class="stat orange"><div class="label">🛒 مشتريات</div><div class="value">${totalPurch.toFixed(0)}ج</div></div>
+    <div class="stat red"><div class="label">📒 شكك</div><div class="value">${totalDebts.toFixed(0)}ج</div></div>
+    <div class="stat purple"><div class="label">📈 ربح</div><div class="value">${profit.toFixed(0)}ج</div></div>
+    <div class="stat cyan"><div class="label">⚠️ مخزون منخفض</div><div class="value">${products.filter(p => p.qty <= 3).length}</div></div>
+  `;
+}
+
+// ============================================================
+// التصنيفات
+// ============================================================
+function renderCategories() {
+  if (!userData) return;
+  const cats = userData.categories || [];
+  const activeCat = window._activeCat || 'all';
+  const tabs = document.getElementById('cat-tabs');
+  tabs.innerHTML = `<div class="cat-tab ${activeCat === 'all' ? 'active' : ''}" onclick="setCat('all')">الكل</div>` +
+    cats.map(c => `<div class="cat-tab ${activeCat === c ? 'active' : ''}" onclick="setCat('${c}')">${c}</div>`).join('');
+}
+
+function setCat(c) {
+  window._activeCat = c;
+  renderCategories();
+  renderProducts();
+}
+
+function renderCatList() {
+  const cats = userData.categories || [];
+  document.getElementById('cats-list').innerHTML = cats.map(c => `
+    <div class="item">
+      <div class="item-info"><b>${c}</b></div>
+      <button class="del" onclick="deleteCategory('${c}')">🗑</button>
+    </div>
+  `).join('') || '<div class="empty">لا توجد تصنيفات</div>';
+}
+
+function addCategory() {
+  const name = document.getElementById('cat-name').value.trim();
+  if (!name) { alert('أدخل اسم التصنيف'); return; }
+  if (userData.categories.includes(name)) { alert('موجود بالفعل'); return; }
+  userData.categories.push(name);
+  saveUser();
+  document.getElementById('cat-name').value = '';
+  renderCatList();
+  toast('✅ تم إضافة التصنيف');
+}
+
+function deleteCategory(c) {
+  if (!confirm(`حذف التصنيف "${c}"؟`)) return;
+  userData.categories = userData.categories.filter(x => x !== c);
+  saveUser();
+  renderCatList();
+  toast('🗑 تم الحذف');
+}
+
+// ============================================================
+// المنتجات
+// ============================================================
+function prepareProductForm() {
+  currentEditProductId = null;
+  document.getElementById('product-form-title').textContent = '➕ منتج جديد';
+  document.getElementById('p-name').value = '';
+  document.getElementById('p-pp').value = '';
+  document.getElementById('p-sp').value = '';
+  document.getElementById('p-qty').value = '';
+  document.getElementById('p-code').value = '';
+  document.getElementById('p-notes').value = '';
+  document.getElementById('print-qr-btn').style.display = 'none';
+  document.getElementById('prod-error').innerHTML = '';
+
+  const catSelect = document.getElementById('p-cat');
+  catSelect.innerHTML = (userData.categories || []).map(c => `<option value="${c}">${c}</option>`).join('');
+}
+
+function editProduct(id) {
+  const p = userData.products.find(x => x.id === id);
+  if (!p) return;
+  currentEditProductId = id;
+  showScreen('add-product');
+  document.getElementById('product-form-title').textContent = '✏️ تعديل المنتج';
+  document.getElementById('p-name').value = p.name;
+  document.getElementById('p-pp').value = p.pp;
+  document.getElementById('p-sp').value = p.sp;
+  document.getElementById('p-qty').value = p.qty;
+  document.getElementById('p-code').value = p.code || '';
+  document.getElementById('p-notes').value = p.notes || '';
+  document.getElementById('print-qr-btn').style.display = 'block';
+
+  const catSelect = document.getElementById('p-cat');
+  catSelect.innerHTML = (userData.categories || []).map(c =>
+    `<option value="${c}" ${c === p.cat ? 'selected' : ''}>${c}</option>`
+  ).join('');
+}
+
+function saveProduct() {
+  const name = document.getElementById('p-name').value.trim();
+  const cat = document.getElementById('p-cat').value;
+  const pp = parseFloat(document.getElementById('p-pp').value) || 0;
+  const sp = parseFloat(document.getElementById('p-sp').value) || 0;
+  const qty = parseInt(document.getElementById('p-qty').value) || 0;
+  const code = document.getElementById('p-code').value.trim();
+  const notes = document.getElementById('p-notes').value.trim();
+  const err = document.getElementById('prod-error');
+
+  if (!name) { err.innerHTML = '<div class="error">❌ أدخل اسم المنتج</div>'; return; }
+  if (pp <= 0) { err.innerHTML = '<div class="error">❌ أدخل سعر الشراء</div>'; return; }
+  if (sp <= 0) { err.innerHTML = '<div class="error">❌ أدخل سعر البيع</div>'; return; }
+
+  if (currentEditProductId) {
+    const p = userData.products.find(x => x.id === currentEditProductId);
+    Object.assign(p, { name, cat, pp, sp, qty, notes });
+    if (code) p.code = code;
+    toast('✅ تم التعديل');
+  } else {
+    const id = nextId('product');
+    const finalCode = code || `MC-${id}-${Date.now().toString().slice(-5)}`;
+    userData.products.unshift({ id, name, cat, pp, sp, qty, code: finalCode, notes, created: now() });
+    toast('✅ تم إضافة المنتج');
+  }
+  saveUser();
+  showScreen('products');
+}
+
+function deleteProduct(id) {
+  if (!confirm('حذف المنتج؟')) return;
+  userData.products = userData.products.filter(p => p.id !== id);
+  saveUser();
+  renderProducts();
+  toast('🗑 تم الحذف');
+}
+
+function renderProducts() {
+  if (!userData) return;
+  const search = (document.getElementById('prod-search')?.value || '').toLowerCase();
+  const cat = window._activeCat || 'all';
+  let products = userData.products;
+
+  if (cat !== 'all') products = products.filter(p => p.cat === cat);
+  if (search) products = products.filter(p =>
+    p.name.toLowerCase().includes(search) || (p.code || '').toLowerCase().includes(search)
+  );
+
+  const list = document.getElementById('products-list');
+  if (products.length === 0) {
+    list.innerHTML = '<div class="empty">لا توجد منتجات</div>';
+    return;
+  }
+
+  list.innerHTML = products.map(p => `
+    <div class="item">
+      <div class="item-info">
+        <b>${p.name}</b>
+        <small>${p.cat} | شراء: ${p.pp}ج | بيع: ${p.sp}ج</small>
+        <small style="color:${p.qty <= 3 ? '#f87171' : '#34d399'};">
+          الكمية: ${p.qty} ${p.qty <= 3 ? '⚠️' : ''}
+        </small>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <button class="del blue" onclick="editProduct(${p.id})">✏️</button>
+        <button class="del purple" onclick="showQR(${p.id})">QR</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+// ============================================================
+// QR Code
+// ============================================================
+function showQR(id) {
+  const p = userData.products.find(x => x.id === id);
+  if (!p) return;
+  const modal = document.getElementById('qr-modal');
+  const container = document.getElementById('qr-container');
+  container.innerHTML = '';
+  document.getElementById('qr-title').textContent = p.name;
+  document.getElementById('qr-info').textContent = `السعر: ${p.sp}ج | الكود: ${p.code}`;
+
+  new QRCode(container, {
+    text: p.code,
+    width: 200,
+    height: 200,
+    colorDark: '#0f172a',
+    colorLight: '#ffffff'
+  });
+  modal.classList.add('show');
+}
+
+function closeQR() {
+  document.getElementById('qr-modal').classList.remove('show');
+}
+
+function printQR() {
+  const container = document.getElementById('qr-container').innerHTML;
+  const title = document.getElementById('qr-title').textContent;
+  const info = document.getElementById('qr-info').textContent;
+  const w = window.open('', '_blank');
+  w.document.write(
+    '<!DOCTYPE html><html dir="rtl"><head><title>' + title + '</title>' +
+    '<style>body{font-family:sans-serif;text-align:center;padding:40px;background:#fff;}' +
+    'h2{color:#0f172a;margin-bottom:20px;font-size:22px;}' +
+    '.qr{display:inline-block;padding:24px;border:3px dashed #cbd5e1;border-radius:16px;background:#fff;}' +
+    '.info{margin-top:24px;color:#64748b;font-size:14px;font-weight:600;}' +
+    '@media print{body{padding:20px;} .no-print{display:none;}}' +
+    '</style></head><body>' +
+    '<h2>' + title + '</h2>' +
+    '<div class="qr">' + container + '</div>' +
+    '<div class="info">' + info + '</div>' +
+    '</body></html>'
+  );
+  w.document.close();
+  setTimeout(function () {
+    try { w.focus(); w.print(); } catch (e) { }
+  }, 500);
+}
+
+// ============================================================
+// المشتريات
+// ============================================================
+function fillProductSelect(id, mode) {
+  const sel = document.getElementById(id);
+  const products = userData.products;
+  if (products.length === 0) {
+    sel.innerHTML = '<option value="">— لا توجد منتجات —</option>';
+    return;
+  }
+  sel.innerHTML = products.map(p =>
+    `<option value="${p.id}" data-pp="${p.pp}" data-sp="${p.sp}">${p.name} (متاح: ${p.qty})</option>`
+  ).join('');
+  fillPrice(mode === 'purchase' ? 'pu' : 's');
+}
+
+function fillPrice(prefix) {
+  const sel = document.getElementById(prefix + '-product');
+  if (!sel || !sel.value) return;
+  const opt = sel.options[sel.selectedIndex];
+  const price = prefix === 'pu' ? opt.dataset.pp : opt.dataset.sp;
+  document.getElementById(prefix + '-price').value = price;
+}
+
+function addPurchase() {
+  const pid = parseInt(document.getElementById('pu-product').value);
+  const qty = parseInt(document.getElementById('pu-qty').value) || 0;
+  const price = parseFloat(document.getElementById('pu-price').value) || 0;
+  const supplier = document.getElementById('pu-supplier').value.trim();
+  const notes = document.getElementById('pu-notes').value.trim();
+
+  if (!pid || qty <= 0 || price <= 0) { alert('أدخل البيانات كاملة'); return; }
+
+  const p = userData.products.find(x => x.id === pid);
+  if (!p) return;
+  p.qty += qty;
+
+  userData.purchases.unshift({
+    id: nextId('purchase'), productId: pid, productName: p.name,
+    qty, price, total: qty * price, supplier, notes,
+    time: now()
+  });
+  saveUser();
+
+  document.getElementById('pu-qty').value = '';
+  document.getElementById('pu-supplier').value = '';
+  document.getElementById('pu-notes').value = '';
+  toast('✅ تم تسجيل الشراء');
+  showScreen('purchases');
+}
+
+function renderPurchases() {
+  const list = document.getElementById('purchases-list');
+  const items = userData.purchases;
+  if (items.length === 0) { list.innerHTML = '<div class="empty">لا توجد مشتريات</div>'; return; }
+
+  list.innerHTML = items.map(p => `
+    <div class="item">
+      <div class="item-info">
+        <b>${p.productName}</b>
+        <small>${p.qty} × ${p.price}ج = ${p.total}ج</small>
+        <small style="color:#64748b;">${p.time.date} - ${p.time.time}</small>
+        ${p.supplier ? `<small style="color:#fbbf24;">المورد: ${p.supplier}</small>` : ''}
+      </div>
+    </div>
+  `).join('');
+}
+
+// ============================================================
+// المبيعات
+// ============================================================
+function addSale() {
+  const pid = parseInt(document.getElementById('s-product').value);
+  const qty = parseInt(document.getElementById('s-qty').value) || 0;
+  const price = parseFloat(document.getElementById('s-price').value) || 0;
+  const customer = document.getElementById('s-customer').value.trim();
+  const phone = document.getElementById('s-phone').value.trim();
+  const notes = document.getElementById('s-notes').value.trim();
+
+  if (!pid || qty <= 0) { alert('أدخل البيانات'); return; }
+
+  const p = userData.products.find(x => x.id === pid);
+  if (!p) return;
+  if (qty > p.qty) { alert(`المتاح ${p.qty} فقط`); return; }
+
+  p.qty -= qty;
+
+  userData.sales.unshift({
+    id: nextId('sale'), productId: pid, productName: p.name,
+    qty, price, total: qty * price, cost: p.pp * qty,
+    profit: (price - p.pp) * qty,
+    customer, phone, notes, time: now()
+  });
+  saveUser();
+
+  document.getElementById('s-qty').value = '';
+  document.getElementById('s-customer').value = '';
+  document.getElementById('s-phone').value = '';
+  document.getElementById('s-notes').value = '';
+  toast('✅ تم تسجيل البيع');
+  showScreen('sales');
+}
+
+function renderSales() {
+  const list = document.getElementById('sales-list');
+  const items = userData.sales;
+  if (items.length === 0) { list.innerHTML = '<div class="empty">لا توجد مبيعات</div>'; return; }
+
+  list.innerHTML = items.map(s => `
+    <div class="item">
+      <div class="item-info">
+        <b>${s.productName}</b>
+        <small>${s.qty} × ${s.price}ج = ${s.total}ج</small>
+        <small style="color:#34d399;">ربح: ${s.profit.toFixed(2)}ج</small>
+        <small style="color:#64748b;">${s.time.date} - ${s.time.time}</small>
+        ${s.customer ? `<small>👤 ${s.customer}</small>` : ''}
+      </div>
+      ${s.phone ? `<a href="https://wa.me/2${s.phone}" class="del green" style="text-decoration:none;" target="_blank">💬</a>` : ''}
+    </div>
+  `).join('');
+}
+
+// ============================================================
+// الشكك والديون
+// ============================================================
+function addDebt() {
+  const name = document.getElementById('d-name').value.trim();
+  const phone = document.getElementById('d-phone').value.trim();
+  const amt = parseFloat(document.getElementById('d-amt').value) || 0;
+  const bike = document.getElementById('d-bike').value.trim();
+  const desc = document.getElementById('d-desc').value.trim();
+  const due = document.getElementById('d-due').value;
+
+  if (!name || amt <= 0) { alert('أدخل الاسم والمبلغ'); return; }
+
+  userData.debts.unshift({
+    id: nextId('debt'), customer: name, phone, amount: amt,
+    bike, description: desc, due, paid: false, payments: [],
+    time: now()
+  });
+  saveUser();
+
+  ['d-name', 'd-phone', 'd-amt', 'd-bike', 'd-desc', 'd-due'].forEach(id =>
+    document.getElementById(id).value = ''
+  );
+  toast('✅ تم إضافة الشك');
+  showScreen('debts');
+}
+
+function renderDebts() {
+  const list = document.getElementById('debts-list');
+  const items = userData.debts;
+  if (items.length === 0) { list.innerHTML = '<div class="empty">لا توجد شكك</div>'; return; }
+
+  list.innerHTML = items.map(d => `
+    <div class="item">
+      <div class="item-info" onclick="showDebtDetail(${d.id})" style="cursor:pointer;">
+        <b>${d.customer}</b>
+        <small>${d.amount}ج ${d.bike ? '| ' + d.bike : ''}</small>
+        <small style="color:${d.paid ? '#34d399' : '#f87171'};">
+          ${d.paid ? '✅ مسدد' : '❌ غير مسدد'}
+          ${d.due ? ' | ' + d.due : ''}
+        </small>
+        <small style="color:#64748b;">${d.time.date} - ${d.time.time}</small>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        ${!d.paid ? `<button class="del green" onclick="payDebt(${d.id})">سدد</button>` : ''}
+        <button class="del" onclick="deleteDebt(${d.id})">🗑</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function payDebt(id) {
+  const d = userData.debts.find(x => x.id === id);
+  if (!d) return;
+  if (!confirm(`تأكيد سداد ${d.amount}ج؟`)) return;
+  d.paid = true;
+  d.payments.push({ amount: d.amount, time: now() });
+  saveUser();
+  renderDebts();
+  toast('✅ تم السداد');
+}
+
+function deleteDebt(id) {
+  if (!confirm('حذف الشك؟')) return;
+  userData.debts = userData.debts.filter(x => x.id !== id);
+  saveUser();
+  renderDebts();
+  toast('🗑 تم الحذف');
+}
+
+function showDebtDetail(id) {
+  const d = userData.debts.find(x => x.id === id);
+  if (!d) return;
+  currentDebtId = id;
+  const content = document.getElementById('debt-detail-content');
+  const phone = d.phone ? d.phone.replace(/^0/, '') : '';
+
+  content.innerHTML = `
+    <div class="card">
+      <h2>👤 ${d.customer}</h2>
+      <div class="detail-row"><span>المبلغ</span><span style="color:#f87171;">${d.amount}ج</span></div>
+      <div class="detail-row"><span>الحالة</span><span>${d.paid ? '✅ مسدد' : '❌ غير مسدد'}</span></div>
+      ${d.phone ? `<div class="detail-row"><span>التليفون</span><span>${d.phone}</span></div>` : ''}
+      ${d.bike ? `<div class="detail-row"><span>نوع الموتوسيكل</span><span>${d.bike}</span></div>` : ''}
+      ${d.description ? `<div class="detail-row"><span>التفاصيل</span><span>${d.description}</span></div>` : ''}
+      ${d.due ? `<div class="detail-row"><span>تاريخ السداد</span><span>${d.due}</span></div>` : ''}
+      <div class="detail-row"><span>تاريخ الشك</span><span>${d.time.date} - ${d.time.time}</span></div>
+    </div>
+    ${d.phone ? `
+    <div class="contact-btns" style="margin-bottom:14px;">
+      <a href="https://wa.me/2${phone}?text=${encodeURIComponent('مرحباً ' + d.customer + '، تذكير بخصوص الشك')}" class="contact-btn whatsapp" target="_blank">💬 واتساب</a>
+      <a href="tel:${d.phone}" class="contact-btn call">📞 اتصال</a>
+    </div>` : ''}
+    ${d.payments.length ? `
+    <div class="card">
+      <h2>💳 السدادات</h2>
+      ${d.payments.map(p => `<div class="detail-row"><span>${p.time.date} - ${p.time.time}</span><span>${p.amount}ج</span></div>`).join('')}
+    </div>` : ''}
+    ${!d.paid ? `<button class="btn btn-success" onclick="payDebt(${d.id}); showScreen('debts');">✅ تسجيل السداد</button>` : ''}
+  `;
+  showScreen('debt-detail');
+}
+
+// ============================================================
+// النسخ الاحتياطي والنقل
+// ============================================================
+function exportData() {
+  const data = {
+    user: currentUser, data: userData,
+    exported: now().full, version: '1.0'
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `motocenter_${currentUser}_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast('✅ تم تحميل النسخة');
+}
+
+function importData() {
+  const file = document.getElementById('import-file').files[0];
+  if (!file) { alert('اختر ملف'); return; }
+  if (!confirm('استيراد سيستبدل بياناتك الحالية!')) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const data = JSON.parse(e.target.result);
+      if (!data.data) throw new Error('ملف غير صالح');
+      userData = data.data;
+      saveUser();
+      toast('✅ تم الاستيراد');
+      showScreen('dashboard');
+    } catch (err) { alert('❌ خطأ: ' + err.message); }
+  };
+  reader.readAsText(file);
+}
+
+function renderTransferSelects() {
+  const users = DB.get('users', []);
+  const from = document.getElementById('transfer-from');
+  const to = document.getElementById('transfer-to');
+  const opts = users.map(u => `<option value="${u.username}">${u.username}</option>`).join('');
+  from.innerHTML = opts;
+  to.innerHTML = opts;
+  if (currentUser) from.value = currentUser;
+}
+
+function transferData() {
+  const from = document.getElementById('transfer-from').value;
+  const to = document.getElementById('transfer-to').value;
+  if (from === to) { alert('اختر حسابين مختلفين'); return; }
+  if (!confirm(`نقل كل بيانات "${from}" إلى "${to}"؟ (سيتم دمج البيانات)`)) return;
+
+  const fromData = DB.get('data_' + from);
+  const toData = DB.get('data_' + to);
+  if (!fromData || !toData) { alert('خطأ'); return; }
+
+  fromData.products.forEach(p => {
+    const existing = toData.products.find(x => x.code === p.code);
+    if (existing) existing.qty += p.qty;
+    else toData.products.push({ ...p, id: Date.now() + Math.random() });
+  });
+  toData.purchases = [...toData.purchases, ...fromData.purchases];
+  toData.sales = [...toData.sales, ...fromData.sales];
+  toData.debts = [...toData.debts, ...fromData.debts];
+
+  DB.set('data_' + to, toData);
+  toast('✅ تم النقل');
+}
+
+// ============================================================
+// Scanner
+// ============================================================
+function openScan(mode) {
+  scanMode = mode;
+  showScreen('scan');
+  document.getElementById('scan-result').innerHTML = '';
+  document.getElementById('reader').innerHTML = '';
+
+  setTimeout(() => {
+    scanner = new Html5Qrcode("reader");
+    scanner.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 250, height: 250 } },
+      onScanSuccess
+    ).catch(err => {
+      document.getElementById('scan-result').innerHTML = `<div class="error">❌ ${err}</div>`;
+    });
+  }, 200);
+}
+
+function closeScanner() {
+  if (scanner) {
+    scanner.stop().then(() => { scanner.clear(); scanner = null; }).catch(() => { });
+  }
+  showScreen('dashboard');
+}
+
+function onScanSuccess(decodedText) {
+  if (scanner) {
+    scanner.stop().then(() => { scanner.clear(); scanner = null; }).catch(() => { });
+  }
+
+  const product = userData.products.find(p => p.code === decodedText);
+  const result = document.getElementById('scan-result');
+
+  if (!product) {
+    result.innerHTML = `<div class="error">❌ لا يوجد منتج بالكود: ${decodedText}</div>
+      <button class="btn btn-gray" onclick="openScan('${scanMode}')">🔄 مسح تاني</button>`;
+    return;
+  }
+
+  result.innerHTML = `
+    <div class="card">
+      <h2>✅ ${product.name}</h2>
+      <div class="detail-row"><span>التصنيف</span><span>${product.cat}</span></div>
+      <div class="detail-row"><span>سعر البيع</span><span style="color:#34d399;">${product.sp}ج</span></div>
+      <div class="detail-row"><span>سعر الشراء</span><span style="color:#fbbf24;">${product.pp}ج</span></div>
+      <div class="detail-row"><span>المتاح</span><span>${product.qty}</span></div>
+      ${product.notes ? `<div class="detail-row"><span>ملاحظات</span><span>${product.notes}</span></div>` : ''}
+    </div>
+    <button class="btn btn-success" onclick="quickSale(${product.id})">💰 بيع سريع</button>
+    <button class="btn btn-warning" onclick="quickPurchase(${product.id})">🛒 شراء سريع</button>
+    <button class="btn" onclick="editProduct(${product.id})">✏️ تعديل</button>
+    <button class="btn btn-gray" onclick="openScan('${scanMode}')">🔄 مسح تاني</button>
+  `;
+}
+
+function quickSale(pid) {
+  const qty = prompt('الكمية المباعة:');
+  if (!qty) return;
+  const p = userData.products.find(x => x.id === pid);
+  const q = parseInt(qty);
+  if (q > p.qty) { alert(`المتاح ${p.qty} فقط`); return; }
+  p.qty -= q;
+  userData.sales.unshift({
+    id: nextId('sale'), productId: pid, productName: p.name,
+    qty: q, price: p.sp, total: q * p.sp, cost: p.pp * q,
+    profit: (p.sp - p.pp) * q,
+    customer: '', phone: '', notes: 'بيع سريع (QR)', time: now()
+  });
+  saveUser();
+  toast(`✅ تم بيع ${q} ${p.name}`);
+  openScan('sale');
+}
+
+function quickPurchase(pid) {
+  const qty = prompt('الكمية المشتراة:');
+  if (!qty) return;
+  const p = userData.products.find(x => x.id === pid);
+  const q = parseInt(qty);
+  p.qty += q;
+  userData.purchases.unshift({
+    id: nextId('purchase'), productId: pid, productName: p.name,
+    qty: q, price: p.pp, total: q * p.pp,
+    supplier: '', notes: 'شراء سريع (QR)', time: now()
+  });
+  saveUser();
+  toast(`✅ تم شراء ${q} ${p.name}`);
+  openScan('purchase');
+}
+
+// تشغيل
+console.log('🏍️ MotoCenter جاهز');
+</script>
+</body>
+</html>
