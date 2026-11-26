@@ -1,0 +1,22 @@
+{
+  "name": "MotoCenter",
+  "short_name": "MotoCenter",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "portrait",
+  "description": "نظام إدارة ورشة الموتوسيكلات",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/192/2874/2874830.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/2874/2874830.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
