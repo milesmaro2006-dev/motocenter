@@ -134,6 +134,65 @@ class LocalStore {
     return eventId;
   }
 
+  Future<String> queueProduct(Map<String, dynamic> payload) async {
+    final id = payload['id'] as String? ?? _uuid();
+    final eventId = _uuid();
+    final row = <String, Object?>{
+      'id': id,
+      'sku': payload['sku'],
+      'name': payload['name'],
+      'quantity': payload['quantity'],
+      'purchase_price_piasters': payload['purchase_price_piasters'],
+      'sale_price_piasters': payload['sale_price_piasters'],
+    };
+    await db.transaction((txn) async {
+      await txn.insert('outbox', {
+        'event_id': eventId,
+        'event_type': 'product.create',
+        'payload': jsonEncode({...payload, 'id': id}),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'state': 'pending',
+      });
+      await txn.insert('products', row, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    return eventId;
+  }
+
+  Future<String> queuePurchase({
+    required String productId,
+    required int quantity,
+    required int unitCostPiasters,
+    String? supplierId,
+  }) async {
+    if (quantity <= 0 || unitCostPiasters < 0) throw ArgumentError('بيانات الشراء غير صحيحة');
+    final eventId = _uuid();
+    final purchaseRow = <String, Object?>{
+      'id': eventId,
+      'supplier_id': supplierId,
+      'total_piasters': quantity * unitCostPiasters,
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    await db.transaction((txn) async {
+      final changed = await txn.rawUpdate(
+        'UPDATE products SET quantity = quantity + ?, purchase_price_piasters = ? WHERE id = ?',
+        [quantity, unitCostPiasters, productId],
+      );
+      if (changed != 1) throw Exception('المنتج غير موجود محليًا');
+      await txn.insert('outbox', {
+        'event_id': eventId,
+        'event_type': 'purchase.create',
+        'payload': jsonEncode({
+          if (supplierId != null) 'supplier_id': supplierId,
+          'lines': [{'product_id': productId, 'quantity': quantity, 'unit_cost_piasters': unitCostPiasters}],
+        }),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'state': 'pending',
+      });
+      await txn.insert('purchases', purchaseRow, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    return eventId;
+  }
+
   Future<String> queueDebtPayment(String debtId, int amountPiasters) async {
     if (amountPiasters <= 0) throw ArgumentError.value(amountPiasters, 'amountPiasters');
     final eventId = _uuid();
