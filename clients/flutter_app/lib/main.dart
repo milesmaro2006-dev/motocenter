@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui';
+import 'package:workmanager/workmanager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -13,6 +15,43 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 const apiBase = String.fromEnvironment('API_BASE_URL', defaultValue: '');
 const secureStorage = FlutterSecureStorage();
 
+@pragma('vm:entry-point')
+void motoCenterBackgroundDispatcher() {
+  Workmanager().executeTask((task, inputData) async {
+    WidgetsFlutterBinding.ensureInitialized();
+    DartPluginRegistrant.ensureInitialized();
+    if (task != 'motocenter.background.sync') return true;
+    try {
+      await LocalStore.instance.open();
+      await Api.pushPending();
+      await LocalStore.instance.replaceProducts(await Api.fetchProducts());
+
+      Future<void> refreshCache(String path, String table) async {
+        try {
+          final rows = await Api.getJson(path) as List<dynamic>;
+          await LocalStore.instance.replaceRows(table, rows);
+        } catch (_) {
+          // A role-restricted endpoint or temporary error must not fail all sync.
+        }
+      }
+
+      await refreshCache('/api/v1/customers', 'customers');
+      await refreshCache('/api/v1/debts', 'debts');
+      await refreshCache('/api/v1/work-orders', 'work_orders');
+      final rawUser = await secureStorage.read(key: 'user');
+      final user = rawUser == null ? <String, dynamic>{} : jsonDecode(rawUser) as Map<String, dynamic>;
+      if (user['role'] == 'owner' || user['role'] == 'manager') {
+        await refreshCache('/api/v1/suppliers', 'suppliers');
+        await refreshCache('/api/v1/purchases', 'purchases');
+        await refreshCache('/api/v1/expenses', 'expenses');
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
@@ -20,6 +59,16 @@ Future<void> main() async {
     databaseFactory = databaseFactoryFfi;
   }
   await LocalStore.instance.open();
+  if (Platform.isAndroid) {
+    await Workmanager().initialize(motoCenterBackgroundDispatcher);
+    await Workmanager().registerPeriodicTask(
+      'motocenter-periodic-sync',
+      'motocenter.background.sync',
+      frequency: const Duration(minutes: 15),
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+    );
+  }
   runApp(const MotoCenterApp());
 }
 
