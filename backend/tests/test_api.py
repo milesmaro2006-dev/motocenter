@@ -81,3 +81,33 @@ def test_cashier_cannot_create_products():
         json={"sku": "NOPE-" + uuid.uuid4().hex[:6], "name": "Denied", "quantity": 1, "purchase_price_piasters": 1, "sale_price_piasters": 2},
     )
     assert denied.status_code == 403
+
+
+def test_refresh_token_rotates_and_old_token_is_rejected():
+    token = owner_token()
+    # The test helper creates or authenticates the test owner; login again to obtain refresh token.
+    login = client.post("/api/v1/auth/login", json={"username": "testowner", "password": "Strong-Test-Pass-123"})
+    assert login.status_code == 200, login.text
+    refresh_token = login.json()["refresh_token"]
+    first = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_token})
+    assert first.status_code == 200, first.text
+    second = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_token})
+    assert second.status_code == 401
+
+
+def test_debt_partial_payment_is_idempotent():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    customer = client.post("/api/v1/customers", headers=headers, json={"name": "Test Customer", "phone": "01000000000"})
+    assert customer.status_code == 201, customer.text
+    debt = client.post("/api/v1/debts", headers=headers, json={"customer_id": customer.json()["id"], "amount_piasters": 10000})
+    assert debt.status_code == 201, debt.text
+    key = str(uuid.uuid4())
+    payment = {"amount_piasters": 3000, "idempotency_key": key}
+    first = client.post(f"/api/v1/debts/{debt.json()['id']}/payments", headers=headers, json=payment)
+    again = client.post(f"/api/v1/debts/{debt.json()['id']}/payments", headers=headers, json=payment)
+    assert first.status_code == 201, first.text
+    assert again.status_code == 201, again.text
+    assert first.json()["remaining_piasters"] == 7000
+    assert again.json()["remaining_piasters"] == 7000
+    assert again.json()["duplicate"] is True
