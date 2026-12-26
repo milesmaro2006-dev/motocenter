@@ -372,3 +372,21 @@ def test_offline_work_order_create_and_status_update():
     assert replay.status_code == 200, replay.text
     orders_again = client.get("/api/v1/work-orders", headers=headers).json()
     assert next(x for x in orders_again if x["id"] == order_id)["status"] == "in_progress"
+
+
+def test_technician_cannot_read_financial_dashboards_or_debts():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    username = "technician_" + uuid.uuid4().hex[:8]
+    created = client.post(
+        "/api/v1/users?role=technician",
+        headers=headers,
+        json={"username": username, "full_name": "Test Technician", "password": "Strong-Test-Pass-123"},
+    )
+    assert created.status_code == 201, created.text
+    login = client.post("/api/v1/auth/login", json={"username": username, "password": "Strong-Test-Pass-123"})
+    tech_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/api/v1/dashboard", headers=tech_headers).status_code == 403
+    assert client.get("/api/v1/debts", headers=tech_headers).status_code == 403
+    assert client.get("/api/v1/dashboard/operations", headers=tech_headers).status_code == 200
+    assert client.get("/api/v1/work-orders", headers=tech_headers).status_code == 200
