@@ -65,10 +65,30 @@ class Api {
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     if (response.statusCode != 200) throw Exception(data['detail'] ?? 'تعذر تسجيل الدخول');
     await secureStorage.write(key: 'access_token', value: data['access_token'] as String);
+    await secureStorage.write(key: 'refresh_token', value: data['refresh_token'] as String);
+    await secureStorage.write(key: 'user', value: jsonEncode(data['user']));
     return data['user'] as Map<String, dynamic>;
   }
+  static Future<void> refreshTokens() async {
+    final refresh = await secureStorage.read(key: 'refresh_token');
+    if (refresh == null) throw Exception('انتهت الجلسة؛ اتصل بالإنترنت وسجّل الدخول');
+    final response = await http.post(Uri.parse('$apiBase/api/v1/auth/refresh'), headers: await headers(auth: false), body: jsonEncode({'refresh_token': refresh})).timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200) {
+      await secureStorage.delete(key: 'access_token');
+      await secureStorage.delete(key: 'refresh_token');
+      await secureStorage.delete(key: 'user');
+      throw Exception('انتهت الجلسة؛ سجّل الدخول مجددًا');
+    }
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    await secureStorage.write(key: 'access_token', value: data['access_token'] as String);
+    await secureStorage.write(key: 'refresh_token', value: data['refresh_token'] as String);
+  }
   static Future<List<dynamic>> fetchProducts() async {
-    final response = await http.get(Uri.parse('$apiBase/api/v1/products'), headers: await headers()).timeout(const Duration(seconds: 12));
+    var response = await http.get(Uri.parse('$apiBase/api/v1/products'), headers: await headers()).timeout(const Duration(seconds: 12));
+    if (response.statusCode == 401) {
+      await refreshTokens();
+      response = await http.get(Uri.parse('$apiBase/api/v1/products'), headers: await headers()).timeout(const Duration(seconds: 12));
+    }
     if (response.statusCode != 200) throw Exception('تعذر تحميل المنتجات (${response.statusCode})');
     return jsonDecode(response.body) as List<dynamic>;
   }
@@ -76,7 +96,11 @@ class Api {
     final pending = await LocalStore.instance.pending();
     if (pending.isEmpty) return;
     final events = pending.map((e) => {'event_id': e['event_id'], 'event_type': e['event_type'], 'payload': jsonDecode(e['payload'] as String)}).toList();
-    final response = await http.post(Uri.parse('$apiBase/api/v1/sync/push'), headers: await headers(), body: jsonEncode({'device_id': Platform.localHostname, 'events': events})).timeout(const Duration(seconds: 20));
+    var response = await http.post(Uri.parse('$apiBase/api/v1/sync/push'), headers: await headers(), body: jsonEncode({'device_id': Platform.localHostname, 'events': events})).timeout(const Duration(seconds: 20));
+    if (response.statusCode == 401) {
+      await refreshTokens();
+      response = await http.post(Uri.parse('$apiBase/api/v1/sync/push'), headers: await headers(), body: jsonEncode({'device_id': Platform.localHostname, 'events': events})).timeout(const Duration(seconds: 20));
+    }
     if (response.statusCode != 200) throw Exception('فشلت المزامنة (${response.statusCode})');
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     for (final result in data['results'] as List<dynamic>) {
@@ -90,7 +114,29 @@ class Api {
 class MotoCenterApp extends StatelessWidget {
   const MotoCenterApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(title: 'MotoCenter', debugShowCheckedModeBanner: false, theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFB88746), brightness: Brightness.dark), useMaterial3: true, scaffoldBackgroundColor: const Color(0xFF101216)), home: const LoginPage());
+  Widget build(BuildContext context) => MaterialApp(title: 'MotoCenter', debugShowCheckedModeBanner: false, theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFB88746), brightness: Brightness.dark), useMaterial3: true, scaffoldBackgroundColor: const Color(0xFF101216)), home: const SessionGate());
+}
+
+class SessionGate extends StatefulWidget {
+  const SessionGate({super.key});
+  @override
+  State<SessionGate> createState() => _SessionGateState();
+}
+class _SessionGateState extends State<SessionGate> {
+  Future<Map<String, dynamic>?> _session() async {
+    final token = await secureStorage.read(key: 'access_token');
+    final user = await secureStorage.read(key: 'user');
+    if (token == null || user == null) return null;
+    return jsonDecode(user) as Map<String, dynamic>;
+  }
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>?>(
+    future: _session(),
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return snapshot.data == null ? const LoginPage() : HomePage(user: snapshot.data!);
+    },
+  );
 }
 
 class LoginPage extends StatefulWidget {
@@ -138,8 +184,11 @@ class _HomePageState extends State<HomePage> {
   List<Map<String, Object?>> items = [];
   bool online = false, busy = false;
   String message = 'البيانات المحلية';
+  Timer? timer;
   @override
-  void initState() { super.initState(); refreshLocal(); sync(); }
+  void initState() { super.initState(); refreshLocal(); sync(); timer = Timer.periodic(const Duration(seconds: 30), (_) => sync()); }
+  @override
+  void dispose() { timer?.cancel(); super.dispose(); }
   Future<void> refreshLocal() async { final data = await LocalStore.instance.products(); if (mounted) setState(() => items = data); }
   Future<void> sync() async {
     if (busy) return;
