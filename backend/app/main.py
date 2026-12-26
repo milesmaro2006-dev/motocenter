@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from pwdlib import PasswordHash
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, select, update
 from sqlalchemy.exc import IntegrityError
@@ -138,7 +138,15 @@ class ProductInput(BaseModel):
 
 class SyncItem(BaseModel):
     event_id: str
-    event_type: Literal["sale.create"]
+    event_type: Literal[
+        "sale.create",
+        "customer.create",
+        "supplier.create",
+        "purchase.create",
+        "debt.create",
+        "debt.payment",
+        "expense.create",
+    ]
     payload: dict[str, Any]
 
 class SyncBatch(BaseModel):
@@ -343,6 +351,197 @@ def process_sale(event: SyncItem, device_id: str, user: User, db: Session) -> di
     return result
 
 
+def process_offline_event(event: SyncItem, device_id: str, user: User, db: Session) -> dict[str, Any]:
+    """Apply one non-sale offline event inside the caller's savepoint."""
+    try:
+        event_uuid = str(uuid.UUID(event.event_id))
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=422, detail="event_id يجب أن يكون UUID صالحًا")
+
+    payload_hash = hashlib.sha256(
+        json.dumps(event.payload, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+    previous = db.get(SyncEvent, event_uuid)
+    if previous:
+        if (
+            previous.payload_hash != payload_hash
+            or previous.event_type != event.event_type
+            or previous.user_id != user.id
+            or previous.device_id != device_id
+        ):
+            raise HTTPException(status_code=409, detail="event_id مستخدم سابقًا ببيانات أو جهاز أو حساب مختلف")
+        return json.loads(previous.result_json)
+
+    allowed_roles = {
+        "customer.create": {"owner", "manager", "cashier"},
+        "supplier.create": {"owner", "manager"},
+        "purchase.create": {"owner", "manager"},
+        "debt.create": {"owner", "manager", "cashier"},
+        "debt.payment": {"owner", "manager", "cashier"},
+        "expense.create": {"owner", "manager"},
+    }
+    if user.role not in allowed_roles.get(event.event_type, set()):
+        raise HTTPException(status_code=403, detail="ليس لديك صلاحية لمزامنة هذه العملية")
+
+    payload = event.payload
+    entity_id = None
+    entity_type = None
+    try:
+        if event.event_type == "customer.create":
+            body = CustomerInput.model_validate(payload)
+            entity_id = str(uuid.UUID(str(payload.get("id") or uuid.uuid4())))
+            entity_type = "customer"
+            if db.get(Customer, entity_id):
+                raise HTTPException(status_code=409, detail="معرّف العميل موجود بالفعل")
+            db.add(Customer(id=entity_id, **body.model_dump()))
+
+        elif event.event_type == "supplier.create":
+            body = SupplierInput.model_validate(payload)
+            entity_id = str(uuid.UUID(str(payload.get("id") or uuid.uuid4())))
+            entity_type = "supplier"
+            if db.get(Supplier, entity_id):
+                raise HTTPException(status_code=409, detail="معرّف المورد موجود بالفعل")
+            db.add(Supplier(id=entity_id, **body.model_dump()))
+
+        elif event.event_type == "purchase.create":
+            body = PurchaseInput.model_validate({**payload, "idempotency_key": event_uuid})
+            entity_type = "purchase"
+            if body.supplier_id and not db.get(Supplier, body.supplier_id):
+                raise HTTPException(status_code=404, detail="المورد غير موجود")
+            prepared = []
+            for line in body.lines:
+                try:
+                    product_id = str(uuid.UUID(line.product_id))
+                except (ValueError, TypeError):
+                    raise HTTPException(status_code=422, detail="معرّف المنتج غير صالح")
+                product = db.get(Product, product_id)
+                if not product or not product.active:
+                    raise HTTPException(status_code=404, detail="أحد المنتجات غير موجود")
+                prepared.append((product, line.quantity, line.unit_cost_piasters))
+            purchase = Purchase(
+                idempotency_key=event_uuid,
+                supplier_id=body.supplier_id,
+                user_id=user.id,
+                total_piasters=0,
+            )
+            db.add(purchase)
+            db.flush()
+            total = 0
+            for product, quantity, unit_cost in prepared:
+                changed = db.execute(
+                    update(Product)
+                    .where(Product.id == product.id, Product.active.is_(True))
+                    .values(
+                        quantity=Product.quantity + quantity,
+                        purchase_price_piasters=unit_cost,
+                    )
+                )
+                if changed.rowcount != 1:
+                    raise HTTPException(status_code=409, detail="تعذر تحديث مخزون أحد المنتجات")
+                total += quantity * unit_cost
+                db.add(PurchaseLine(
+                    purchase_id=purchase.id,
+                    product_id=product.id,
+                    quantity=quantity,
+                    unit_cost_piasters=unit_cost,
+                ))
+                db.add(StockMovement(
+                    product_id=product.id,
+                    user_id=user.id,
+                    movement_type="purchase",
+                    quantity_delta=quantity,
+                    reference_id=purchase.id,
+                ))
+            purchase.total_piasters = total
+            entity_id = purchase.id
+            db.add(AuditLog(user_id=user.id, action="purchase.create", entity_id=purchase.id, details_json=json.dumps({"total_piasters": total})))
+
+        elif event.event_type == "debt.create":
+            body = DebtInput.model_validate(payload)
+            try:
+                entity_id = str(uuid.UUID(str(payload.get("id") or uuid.uuid4())))
+            except (ValueError, TypeError):
+                raise HTTPException(status_code=422, detail="معرّف الدين غير صالح")
+            entity_type = "debt"
+            if not db.get(Customer, body.customer_id):
+                raise HTTPException(status_code=404, detail="العميل غير موجود")
+            db.add(CustomerDebt(
+                id=entity_id,
+                customer_id=body.customer_id,
+                original_piasters=body.amount_piasters,
+                remaining_piasters=body.amount_piasters,
+                due_date=body.due_date,
+            ))
+
+        elif event.event_type == "debt.payment":
+            body = PaymentInput.model_validate({
+                "amount_piasters": payload.get("amount_piasters"),
+                "idempotency_key": event_uuid,
+            })
+            debt_id = str(uuid.UUID(str(payload.get("debt_id", ""))))
+            debt = db.get(CustomerDebt, debt_id)
+            if not debt:
+                raise HTTPException(status_code=404, detail="الدين غير موجود")
+            changed = db.execute(
+                update(CustomerDebt)
+                .where(CustomerDebt.id == debt_id, CustomerDebt.remaining_piasters >= body.amount_piasters)
+                .values(remaining_piasters=CustomerDebt.remaining_piasters - body.amount_piasters)
+            )
+            if changed.rowcount != 1:
+                raise HTTPException(status_code=409, detail="قيمة التحصيل أكبر من المتبقي أو تم تحديث الدين بالتزامن")
+            db.refresh(debt)
+            debt.status = "paid" if debt.remaining_piasters == 0 else "partial"
+            payment = DebtPayment(
+                debt_id=debt_id,
+                user_id=user.id,
+                amount_piasters=body.amount_piasters,
+                idempotency_key=event_uuid,
+            )
+            db.add(payment)
+            entity_id = payment.id
+            entity_type = "debt_payment"
+            db.add(AuditLog(user_id=user.id, action="debt.payment", entity_id=debt_id, details_json=json.dumps({"payment_piasters": body.amount_piasters, "remaining_piasters": debt.remaining_piasters})))
+
+        elif event.event_type == "expense.create":
+            body = ExpenseInput.model_validate(payload)
+            entity_id = str(uuid.UUID(str(payload.get("id") or uuid.uuid4())))
+            entity_type = "expense"
+            db.add(Expense(id=entity_id, user_id=user.id, **body.model_dump()))
+
+        else:
+            raise HTTPException(status_code=422, detail="نوع العملية غير مدعوم")
+
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors(include_url=False))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="أحد المعرفات غير صالح")
+
+    claim = SyncEvent(
+        event_id=event_uuid,
+        device_id=device_id,
+        user_id=user.id,
+        event_type=event.event_type,
+        payload_hash=payload_hash,
+        result_json="{}",
+    )
+    db.add(claim)
+    db.flush()
+    result = {
+        "status": "accepted",
+        "event_id": event_uuid,
+        "entity_type": entity_type,
+        "entity_id": entity_id,
+    }
+    claim.result_json = json.dumps(result, ensure_ascii=False)
+    return result
+
+
+def process_sync_event(event: SyncItem, device_id: str, user: User, db: Session) -> dict[str, Any]:
+    if event.event_type == "sale.create":
+        return process_sale(event, device_id, user, db)
+    return process_offline_event(event, device_id, user, db)
+
+
 @app.post("/api/v1/sync/push")
 def sync_push(batch: SyncBatch, user: User = Depends(require_roles("owner", "manager", "cashier")), db: Session = Depends(db_session)):
     results = []
@@ -350,7 +549,7 @@ def sync_push(batch: SyncBatch, user: User = Depends(require_roles("owner", "man
     for event in batch.events:
         try:
             with db.begin_nested():
-                results.append(process_sale(event, batch.device_id, user, db))
+                results.append(process_sync_event(event, batch.device_id, user, db))
         except HTTPException as exc:
             results.append({"status": "rejected", "event_id": event.event_id, "code": exc.status_code, "reason": exc.detail})
         except IntegrityError:
