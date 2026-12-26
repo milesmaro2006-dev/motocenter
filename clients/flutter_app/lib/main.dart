@@ -620,7 +620,7 @@ class _HomePageState extends State<HomePage> {
     final role = widget.user['role']?.toString() ?? 'cashier';
     final manager = role == 'owner' || role == 'manager';
     pages = [
-      const DashboardPage(),
+      DashboardPage(showFinance: manager),
       ProductsPage(canManage: manager, canSell: role != 'technician'),
       const CachedEntityPage(
         title: 'العملاء', apiPath: '/api/v1/customers', eventType: 'customer.create',
@@ -633,7 +633,7 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       WorkOrdersPage(canUpdate: role != 'cashier'),
-      const DebtsPage(),
+      if (role != 'technician') DebtsPage(canManage: true),
       if (role == 'owner') const EmployeesPage(),
       if (manager)
         const CachedEntityPage(
@@ -662,7 +662,7 @@ class _HomePageState extends State<HomePage> {
       const NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'المخزون'),
       const NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'العملاء'),
       const NavigationDestination(icon: Icon(Icons.build_outlined), selectedIcon: Icon(Icons.build), label: 'الصيانة'),
-      const NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'الديون'),
+      if (role != 'technician') const NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'الديون'),
       if (role == 'owner') const NavigationDestination(icon: Icon(Icons.badge_outlined), selectedIcon: Icon(Icons.badge), label: 'الموظفون'),
       if (manager) const NavigationDestination(icon: Icon(Icons.local_shipping_outlined), selectedIcon: Icon(Icons.local_shipping), label: 'الموردون'),
       if (manager) const NavigationDestination(icon: Icon(Icons.shopping_cart_outlined), selectedIcon: Icon(Icons.shopping_cart), label: 'المشتريات'),
@@ -755,7 +755,8 @@ class _HomePageState extends State<HomePage> {
 }
 
 class DashboardPage extends StatefulWidget {
-  const DashboardPage({super.key});
+  final bool showFinance;
+  const DashboardPage({super.key, required this.showFinance});
   @override
   State<DashboardPage> createState() => _DashboardPageState();
 }
@@ -771,21 +772,23 @@ class _DashboardPageState extends State<DashboardPage> {
   Future<void> load() async {
     setState(() => loading = true);
     try {
-      stats = await Api.getJson('/api/v1/dashboard') as Map<String, dynamic>;
+      stats = await Api.getJson(widget.showFinance ? '/api/v1/dashboard' : '/api/v1/dashboard/operations') as Map<String, dynamic>;
       online = true;
     } catch (_) {
       final products = await LocalStore.instance.products();
-      final customers = await LocalStore.instance.cachedRows('customers');
-      final debts = await LocalStore.instance.cachedRows('debts');
-      final expenses = await LocalStore.instance.cachedRows('expenses');
+      final workOrders = await LocalStore.instance.cachedRows('work_orders');
       stats = {
         'products_count': products.length,
         'stock_units': products.fold<int>(0, (a, x) => a + ((x['quantity'] as num?)?.toInt() ?? 0)),
         'low_stock_count': products.where((x) => ((x['quantity'] as num?)?.toInt() ?? 0) <= 3).length,
-        'debts_remaining_piasters': debts.fold<int>(0, (a, x) => a + ((x['remaining_piasters'] as num?)?.toInt() ?? 0)),
-        'expenses_total_piasters': expenses.fold<int>(0, (a, x) => a + ((x['amount_piasters'] as num?)?.toInt() ?? 0)),
-        'customers_count': customers.length,
+        'open_work_orders_count': workOrders.where((x) => ['open', 'in_progress', 'waiting_parts'].contains(x['status'])).length,
       };
+      if (widget.showFinance) {
+        final debts = await LocalStore.instance.cachedRows('debts');
+        final expenses = await LocalStore.instance.cachedRows('expenses');
+        stats['debts_remaining_piasters'] = debts.fold<int>(0, (a, x) => a + ((x['remaining_piasters'] as num?)?.toInt() ?? 0));
+        stats['expenses_total_piasters'] = expenses.fold<int>(0, (a, x) => a + ((x['amount_piasters'] as num?)?.toInt() ?? 0));
+      }
       online = false;
     }
     if (mounted) setState(() => loading = false);
@@ -825,9 +828,12 @@ class _DashboardPageState extends State<DashboardPage> {
           _metric('عدد المنتجات', stats['products_count'], icon: Icons.inventory_2_outlined),
           _metric('وحدات المخزون', stats['stock_units'], icon: Icons.warehouse_outlined),
           _metric('أصناف منخفضة', stats['low_stock_count'], icon: Icons.warning_amber_outlined),
-          _metric('إجمالي المبيعات', stats['sales_total_piasters'], money: true, icon: Icons.point_of_sale),
-          _metric('الديون المتبقية', stats['debts_remaining_piasters'], money: true, icon: Icons.account_balance_wallet_outlined),
-          _metric('المصروفات', stats['expenses_total_piasters'], money: true, icon: Icons.receipt_long_outlined),
+          _metric('أوامر صيانة مفتوحة', stats['open_work_orders_count'], icon: Icons.build_outlined),
+          if (widget.showFinance) ...[
+            _metric('إجمالي المبيعات', stats['sales_total_piasters'], money: true, icon: Icons.point_of_sale),
+            _metric('الديون المتبقية', stats['debts_remaining_piasters'], money: true, icon: Icons.account_balance_wallet_outlined),
+            _metric('المصروفات', stats['expenses_total_piasters'], money: true, icon: Icons.receipt_long_outlined),
+          ],
         ],
       ),
       const SizedBox(height: 12),
@@ -1195,7 +1201,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
 }
 
 class DebtsPage extends StatefulWidget {
-  const DebtsPage({super.key});
+  final bool canManage;
+  const DebtsPage({super.key, required this.canManage});
   @override
   State<DebtsPage> createState() => _DebtsPageState();
 }
@@ -1303,7 +1310,7 @@ class _DebtsPageState extends State<DebtsPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('الديون والتحصيلات'), actions: [
       IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
-      IconButton(onPressed: addDebt, icon: const Icon(Icons.add)),
+      if (widget.canManage) IconButton(onPressed: addDebt, icon: const Icon(Icons.add)),
     ]),
     body: debts.isEmpty
         ? const Center(child: Text('لا توجد ديون مسجلة.'))
@@ -1319,7 +1326,7 @@ class _DebtsPageState extends State<DebtsPage> {
                   leading: CircleAvatar(child: Icon(remaining == 0 ? Icons.check : Icons.account_balance_wallet_outlined)),
                   title: Text(_customerName(debt['customer_id']) + ' — ' + _moneyLabel(remaining)),
                   subtitle: Text('الأصل: ' + _moneyLabel(debt['original_piasters']) + ' • الحالة: ' + (debt['status'] ?? '').toString()),
-                  trailing: remaining > 0 ? FilledButton.tonal(onPressed: () => pay(debt), child: const Text('تحصيل')) : const Icon(Icons.verified, color: Colors.green),
+                  trailing: !widget.canManage ? null : remaining > 0 ? FilledButton.tonal(onPressed: () => pay(debt), child: const Text('تحصيل')) : const Icon(Icons.verified, color: Colors.green),
                 );
               },
             ),
