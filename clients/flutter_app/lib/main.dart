@@ -475,102 +475,751 @@ class _LoginPageState extends State<LoginPage> {
   ])))));
 }
 
+
+String _moneyLabel(dynamic raw) {
+  final amount = raw is num ? raw.toInt() : int.tryParse(raw.toString()) ?? 0;
+  return (amount / 100).toStringAsFixed(2) + ' ج.م';
+}
+
+int _parsePiasters(String raw) {
+  final value = double.tryParse(raw.trim().replaceAll(',', '.'));
+  if (value == null || !value.isFinite || value < 0 || value > 1000000000) {
+    throw Exception('أدخل مبلغًا صحيحًا بالجنيه المصري');
+  }
+  return (value * 100).round();
+}
+
+class ModuleField {
+  final String keyName;
+  final String label;
+  final bool money;
+  final bool multiline;
+  const ModuleField(this.keyName, this.label, {this.money = false, this.multiline = false});
+}
+
 class HomePage extends StatefulWidget {
   final Map<String, dynamic> user;
   const HomePage({super.key, required this.user});
   @override
   State<HomePage> createState() => _HomePageState();
 }
+
 class _HomePageState extends State<HomePage> {
-  List<Map<String, Object?>> items = [];
+  int selected = 0;
+  bool syncing = false;
+  bool online = false;
+  int pending = 0;
   List<Map<String, Object?>> conflicts = [];
-  int pendingCount = 0;
-  bool online = false, busy = false;
-  String message = 'البيانات المحلية';
   Timer? timer;
+  late final List<Widget> pages;
+  late final List<NavigationDestination> destinations;
+
   @override
-  void initState() { super.initState(); refreshLocal(); sync(); timer = Timer.periodic(const Duration(seconds: 30), (_) => sync()); }
-  @override
-  void dispose() { timer?.cancel(); super.dispose(); }
-  Future<void> refreshLocal() async {
-    final data = await LocalStore.instance.products();
-    final pending = await LocalStore.instance.pendingCount();
-    final rejected = await LocalStore.instance.conflicts();
-    if (mounted) setState(() {
-      items = data;
-      pendingCount = pending;
-      conflicts = rejected;
-    });
+  void initState() {
+    super.initState();
+    final role = widget.user['role']?.toString() ?? 'cashier';
+    final manager = role == 'owner' || role == 'manager';
+    pages = [
+      const DashboardPage(),
+      ProductsPage(canManage: manager, canSell: role != 'technician'),
+      const CachedEntityPage(
+        title: 'العملاء', apiPath: '/api/v1/customers', eventType: 'customer.create',
+        table: 'customers', titleKey: 'name', subtitleKeys: ['phone', 'motorcycle'],
+        fields: [
+          ModuleField('name', 'اسم العميل'),
+          ModuleField('phone', 'رقم الهاتف'),
+          ModuleField('motorcycle', 'نوع الموتوسيكل'),
+          ModuleField('notes', 'ملاحظات', multiline: true),
+        ],
+      ),
+      const DebtsPage(),
+      if (manager)
+        const CachedEntityPage(
+          title: 'الموردون', apiPath: '/api/v1/suppliers', eventType: 'supplier.create',
+          table: 'suppliers', titleKey: 'name', subtitleKeys: ['phone'],
+          fields: [
+            ModuleField('name', 'اسم المورد'),
+            ModuleField('phone', 'رقم الهاتف'),
+            ModuleField('notes', 'ملاحظات', multiline: true),
+          ],
+        ),
+      if (manager) const PurchasesPage(),
+      if (manager)
+        const CachedEntityPage(
+          title: 'المصروفات', apiPath: '/api/v1/expenses', eventType: 'expense.create',
+          table: 'expenses', titleKey: 'title', subtitleKeys: ['amount_piasters', 'notes'],
+          fields: [
+            ModuleField('title', 'بند المصروف'),
+            ModuleField('amount_piasters', 'المبلغ بالجنيه', money: true),
+            ModuleField('notes', 'ملاحظات', multiline: true),
+          ],
+        ),
+    ];
+    destinations = [
+      const NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'الرئيسية'),
+      const NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'المخزون'),
+      const NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'العملاء'),
+      const NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'الديون'),
+      if (manager) const NavigationDestination(icon: Icon(Icons.local_shipping_outlined), selectedIcon: Icon(Icons.local_shipping), label: 'الموردون'),
+      if (manager) const NavigationDestination(icon: Icon(Icons.shopping_cart_outlined), selectedIcon: Icon(Icons.shopping_cart), label: 'المشتريات'),
+      if (manager) const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'المصروفات'),
+    ];
+    _refreshQueue();
+    sync();
+    timer = Timer.periodic(const Duration(seconds: 30), (_) => sync());
   }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshQueue() async {
+    final count = await LocalStore.instance.pendingCount();
+    final rejected = await LocalStore.instance.conflicts();
+    if (mounted) setState(() { pending = count; conflicts = rejected; });
+  }
+
   Future<void> sync() async {
-    if (busy) return;
-    setState(() => busy = true);
+    if (syncing) return;
+    setState(() => syncing = true);
     try {
       await Api.pushPending();
       await LocalStore.instance.replaceProducts(await Api.fetchProducts());
       online = true;
-      message = 'متصل — تمت المزامنة';
-      if ((await LocalStore.instance.conflicts()).isNotEmpty) message = 'متصل — توجد عمليات مرفوضة تحتاج مراجعة';
-    } catch (_) { online = false; message = 'غير متصل — البيانات المحلية'; }
-    finally { await refreshLocal(); if (mounted) setState(() => busy = false); }
+    } catch (_) {
+      online = false;
+    } finally {
+      await _refreshQueue();
+      if (mounted) setState(() => syncing = false);
+    }
   }
+
   Future<void> retryConflict(Map<String, Object?> event) async {
     final id = event['event_id']?.toString();
     if (id == null) return;
     await LocalStore.instance.retryEvent(id);
-    await refreshLocal();
     await sync();
+  }
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.rtl,
+    child: Scaffold(
+      appBar: AppBar(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('MotoCenter'),
+          Text('مرحبًا ' + (widget.user['full_name'] ?? '').toString(), style: const TextStyle(fontSize: 12, color: Colors.white60)),
+        ]),
+        actions: [
+          Icon(online ? Icons.cloud_done : Icons.cloud_off, color: online ? Colors.greenAccent : Colors.orangeAccent),
+          IconButton(
+            onPressed: syncing ? null : sync,
+            icon: syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
+            tooltip: 'مزامنة الآن',
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: Column(children: [
+        if (pending > 0 || conflicts.isNotEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            color: const Color(0xFF29251D),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (pending > 0) Text('عمليات محفوظة على الجهاز وتنتظر المزامنة: ' + pending.toString()),
+              if (conflicts.isNotEmpty) ...[
+                Text('عمليات تحتاج مراجعة: ' + conflicts.length.toString(), style: const TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold)),
+                ...conflicts.take(2).map((event) => Row(children: [
+                  Expanded(child: Text((event['error'] ?? 'تعذر اعتماد العملية').toString(), maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  TextButton(onPressed: syncing ? null : () => retryConflict(event), child: const Text('إعادة المحاولة')),
+                ])),
+              ],
+            ]),
+          ),
+        Expanded(child: IndexedStack(index: selected, children: pages)),
+      ]),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: selected,
+        onDestinationSelected: (value) => setState(() => selected = value),
+        destinations: destinations,
+      ),
+    ),
+  );
+}
+
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({super.key});
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  Map<String, dynamic> stats = {};
+  bool loading = false;
+  bool online = false;
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    setState(() => loading = true);
+    try {
+      stats = await Api.getJson('/api/v1/dashboard') as Map<String, dynamic>;
+      online = true;
+    } catch (_) {
+      final products = await LocalStore.instance.products();
+      final customers = await LocalStore.instance.cachedRows('customers');
+      final debts = await LocalStore.instance.cachedRows('debts');
+      final expenses = await LocalStore.instance.cachedRows('expenses');
+      stats = {
+        'products_count': products.length,
+        'stock_units': products.fold<int>(0, (a, x) => a + ((x['quantity'] as num?)?.toInt() ?? 0)),
+        'low_stock_count': products.where((x) => ((x['quantity'] as num?)?.toInt() ?? 0) <= 3).length,
+        'debts_remaining_piasters': debts.fold<int>(0, (a, x) => a + ((x['remaining_piasters'] as num?)?.toInt() ?? 0)),
+        'expenses_total_piasters': expenses.fold<int>(0, (a, x) => a + ((x['amount_piasters'] as num?)?.toInt() ?? 0)),
+        'customers_count': customers.length,
+      };
+      online = false;
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  Widget _metric(String label, dynamic value, {bool money = false, IconData? icon}) {
+    final textValue = money ? _moneyLabel(value) : (value ?? 0).toString();
+    return Card(child: Padding(
+      padding: const EdgeInsets.all(15),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon ?? Icons.analytics_outlined, color: const Color(0xFFB88746)),
+        const SizedBox(height: 8),
+        Text(label, style: const TextStyle(color: Colors.white70)),
+        const SizedBox(height: 4),
+        Text(textValue, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+      ]),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) => RefreshIndicator(
+    onRefresh: load,
+    child: ListView(padding: const EdgeInsets.all(14), children: [
+      Row(children: [
+        const Expanded(child: Text('ملخص الورشة', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+        IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+      ]),
+      Text(online ? 'بيانات مباشرة من الخادم' : 'وضع دون إنترنت — آخر بيانات محفوظة على هذا الجهاز', style: const TextStyle(color: Colors.white54)),
+      if (loading) const LinearProgressIndicator(),
+      const SizedBox(height: 8),
+      GridView.count(
+        crossAxisCount: MediaQuery.of(context).size.width > 760 ? 3 : 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        childAspectRatio: 1.55,
+        children: [
+          _metric('عدد المنتجات', stats['products_count'], icon: Icons.inventory_2_outlined),
+          _metric('وحدات المخزون', stats['stock_units'], icon: Icons.warehouse_outlined),
+          _metric('أصناف منخفضة', stats['low_stock_count'], icon: Icons.warning_amber_outlined),
+          _metric('إجمالي المبيعات', stats['sales_total_piasters'], money: true, icon: Icons.point_of_sale),
+          _metric('الديون المتبقية', stats['debts_remaining_piasters'], money: true, icon: Icons.account_balance_wallet_outlined),
+          _metric('المصروفات', stats['expenses_total_piasters'], money: true, icon: Icons.receipt_long_outlined),
+        ],
+      ),
+      const SizedBox(height: 12),
+      const Text('المزامنة تعمل أثناء فتح التطبيق، كل 30 ثانية، أو يدويًا من زر السحابة.', style: TextStyle(color: Colors.white54)),
+    ]),
+  );
+}
+
+class ProductsPage extends StatefulWidget {
+  final bool canManage;
+  final bool canSell;
+  const ProductsPage({super.key, required this.canManage, required this.canSell});
+  @override
+  State<ProductsPage> createState() => _ProductsPageState();
+}
+
+class _ProductsPageState extends State<ProductsPage> {
+  List<Map<String, Object?>> items = [];
+  bool loading = false;
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    final local = await LocalStore.instance.products();
+    if (mounted) setState(() => items = local);
+    if (mounted) setState(() => loading = true);
+    try {
+      final remote = await Api.fetchProducts();
+      await LocalStore.instance.replaceProducts(remote);
+      items = await LocalStore.instance.products();
+    } catch (_) {}
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> addProduct() async {
+    final controllers = [
+      TextEditingController(), TextEditingController(),
+      TextEditingController(text: '0'), TextEditingController(text: '0'),
+      TextEditingController(text: '0'),
+    ];
+    final labels = ['كود المنتج', 'اسم المنتج', 'الكمية الافتتاحية', 'سعر الشراء بالجنيه', 'سعر البيع بالجنيه'];
+    final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('إضافة منتج'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 0; i < controllers.length; i++)
+          TextField(controller: controllers[i], keyboardType: i >= 2 ? TextInputType.number : TextInputType.text, decoration: InputDecoration(labelText: labels[i])),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حفظ')),
+      ],
+    ));
+    if (accepted != true) { for (final c in controllers) { c.dispose(); } return; }
+    try {
+      final quantity = int.tryParse(controllers[2].text.trim());
+      if (quantity == null || quantity < 0) throw Exception('الكمية غير صحيحة');
+      final payload = {
+        'id': _uuid(),
+        'sku': controllers[0].text.trim(),
+        'name': controllers[1].text.trim(),
+        'quantity': quantity,
+        'purchase_price_piasters': _parsePiasters(controllers[3].text),
+        'sale_price_piasters': _parsePiasters(controllers[4].text),
+      };
+      if ((payload['sku'] as String).isEmpty || (payload['name'] as String).isEmpty) throw Exception('أدخل كود واسم المنتج');
+      await LocalStore.instance.queueProduct(payload);
+      try { await Api.pushPending(); } catch (_) {}
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ المنتج محليًا وسيتم مزامنته عند الاتصال')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally {
+      for (final c in controllers) { c.dispose(); }
+    }
   }
 
   Future<void> sell(Map<String, Object?> product) async {
     final qty = TextEditingController(text: '1');
-    final chosen = await showDialog<int>(context: context, builder: (context) => AlertDialog(title: Text('بيع ${product['name']}'), content: TextField(controller: qty, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الكمية')), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(context, int.tryParse(qty.text)), child: const Text('تأكيد'))]));
+    final chosen = await showDialog<int>(context: context, builder: (context) => AlertDialog(
+      title: Text('بيع ' + product['name'].toString()),
+      content: TextField(controller: qty, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الكمية')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(context, int.tryParse(qty.text)), child: const Text('تأكيد البيع')),
+      ],
+    ));
+    qty.dispose();
     if (chosen == null || chosen <= 0) return;
-    if (chosen > (product['quantity'] as int)) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('الكمية المحلية غير كافية'))); return; }
     try {
       await LocalStore.instance.queueSale(product['id'] as String, chosen);
-      await refreshLocal();
-      if (online) await sync();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(online ? 'تم إرسال العملية للمزامنة' : 'حُفظت محليًا — بانتظار الاتصال')));
-    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()))); }
+      try { await Api.pushPending(); } catch (_) {}
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ البيع؛ ستتم مزامنته عند توفر الإنترنت')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    }
   }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('MotoCenter'), actions: [Icon(online ? Icons.cloud_done : Icons.cloud_off, color: online ? Colors.greenAccent : Colors.orangeAccent), IconButton(onPressed: sync, icon: const Icon(Icons.sync))]),
-    body: Directionality(textDirection: TextDirection.rtl, child: Column(children: [
-      Container(width: double.infinity, padding: const EdgeInsets.all(14), color: const Color(0xFF1A1E25), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('أهلاً ${widget.user['full_name'] ?? ''}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        Text(message, style: const TextStyle(color: Colors.white60)),
-        Text('الصلاحية: ${widget.user['role']}', style: const TextStyle(color: Colors.white38, fontSize: 12)),
-      ])),
-      if (pendingCount > 0 || conflicts.isNotEmpty)
-        Container(
-          width: double.infinity,
-          margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: const Color(0xFF29251D), borderRadius: BorderRadius.circular(12)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (pendingCount > 0) Text('عمليات بيع تنتظر المزامنة: $pendingCount'),
-            if (conflicts.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text('عمليات مرفوضة تحتاج مراجعة: ${conflicts.length}', style: const TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold)),
-              ...conflicts.take(3).map((event) => Row(children: [
-                Expanded(child: Text(
-                  '${event['created_at']}: ${event['error'] ?? 'تعذر اعتماد العملية'}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                )),
-                TextButton(onPressed: busy ? null : () => retryConflict(event), child: const Text('إعادة المحاولة')),
-              ])),
-              if (conflicts.length > 3) Text('و${conflicts.length - 3} عمليات أخرى', style: const TextStyle(color: Colors.white54, fontSize: 12)),
-            ],
-          ]),
-        ),
-      Expanded(child: items.isEmpty ? const Center(child: Text('لا توجد منتجات محلية. اتصل بالخادم لمزامنة المخزون.')) : ListView.separated(itemCount: items.length, separatorBuilder: (_, __) => const Divider(height: 1), itemBuilder: (context, index) {
-        final x = items[index];
-        return ListTile(title: Text('${x['name']}'), subtitle: Text('كود: ${x['sku']} • الكمية: ${x['quantity']}'), trailing: FilledButton.tonal(onPressed: (x['quantity'] as int) > 0 ? () => sell(x) : null, child: const Text('بيع')));
-      })),
-    ])),
+    appBar: AppBar(title: const Text('المنتجات والمخزون'), actions: [
+      IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+      if (widget.canManage) IconButton(onPressed: addProduct, icon: const Icon(Icons.add_box_outlined)),
+    ]),
+    body: items.isEmpty
+        ? const Center(child: Text('لا توجد منتجات محفوظة. اتصل بالخادم أول مرة لتنزيل المخزون.'))
+        : RefreshIndicator(
+            onRefresh: load,
+            child: ListView.separated(
+              padding: const EdgeInsets.all(10),
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final item = items[index];
+                final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
+                return ListTile(
+                  leading: CircleAvatar(child: Text(quantity.toString())),
+                  title: Text(item['name'].toString()),
+                  subtitle: Text('كود: ' + item['sku'].toString() + ' • بيع: ' + _moneyLabel(item['sale_price_piasters'])),
+                  trailing: widget.canSell
+                      ? FilledButton.tonal(onPressed: quantity > 0 ? () => sell(item) : null, child: const Text('بيع'))
+                      : const Icon(Icons.inventory_outlined),
+                );
+              },
+            ),
+          ),
   );
 }
+
+class CachedEntityPage extends StatefulWidget {
+  final String title;
+  final String apiPath;
+  final String eventType;
+  final String table;
+  final String titleKey;
+  final List<String> subtitleKeys;
+  final List<ModuleField> fields;
+
+  const CachedEntityPage({
+    super.key, required this.title, required this.apiPath, required this.eventType,
+    required this.table, required this.titleKey, required this.subtitleKeys, required this.fields,
+  });
+
+  @override
+  State<CachedEntityPage> createState() => _CachedEntityPageState();
+}
+
+class _CachedEntityPageState extends State<CachedEntityPage> {
+  List<Map<String, Object?>> items = [];
+  bool loading = false;
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    items = await LocalStore.instance.cachedRows(widget.table);
+    if (mounted) setState(() {});
+    if (mounted) setState(() => loading = true);
+    try {
+      final remote = await Api.getJson(widget.apiPath) as List<dynamic>;
+      await LocalStore.instance.replaceRows(widget.table, remote);
+      items = remote.map((x) => Map<String, Object?>.from(x as Map)).toList();
+    } catch (_) {}
+    if (mounted) setState(() => loading = false);
+  }
+
+  String _subtitle(Map<String, Object?> item) {
+    return widget.subtitleKeys.map((key) {
+      final value = item[key];
+      if (value == null || value.toString().isEmpty) return '';
+      return key.endsWith('_piasters') ? _moneyLabel(value) : value.toString();
+    }).where((x) => x.isNotEmpty).join(' • ');
+  }
+
+  Future<void> addItem() async {
+    final controllers = {for (final field in widget.fields) field.keyName: TextEditingController()};
+    final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text('إضافة ' + widget.title),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final field in widget.fields)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: TextField(
+              controller: controllers[field.keyName],
+              maxLines: field.multiline ? 3 : 1,
+              keyboardType: field.money ? TextInputType.number : TextInputType.text,
+              decoration: InputDecoration(labelText: field.label, hintText: field.money ? 'مثال: 125.50' : null),
+            ),
+          ),
+      ])),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حفظ')),
+      ],
+    ));
+    if (accepted != true) { for (final c in controllers.values) { c.dispose(); } return; }
+    try {
+      final id = _uuid();
+      final payload = <String, dynamic>{'id': id};
+      for (final field in widget.fields) {
+        final value = controllers[field.keyName]!.text.trim();
+        if ((field.keyName == 'name' || field.keyName == 'title') && value.length < 2) throw Exception('أدخل ' + field.label);
+        payload[field.keyName] = field.money ? _parsePiasters(value) : value;
+      }
+      final row = <String, Object?>{...payload};
+      if (widget.table == 'expenses') row['created_at'] = DateTime.now().toUtc().toIso8601String();
+      await LocalStore.instance.queueEvent(widget.eventType, payload, table: widget.table, localRow: row);
+      try { await Api.pushPending(); } catch (_) {}
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم حفظ ' + widget.title + ' محليًا وستتم مزامنته تلقائيًا')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally {
+      for (final c in controllers.values) { c.dispose(); }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.title), actions: [
+      IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+      IconButton(onPressed: addItem, icon: const Icon(Icons.add)),
+    ]),
+    body: items.isEmpty
+        ? Center(child: Text('لا توجد بيانات محفوظة في ' + widget.title + ' حتى الآن.'))
+        : RefreshIndicator(
+            onRefresh: load,
+            child: ListView.separated(
+              padding: const EdgeInsets.all(10),
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final item = items[index];
+                return ListTile(
+                  leading: const CircleAvatar(child: Icon(Icons.folder_open)),
+                  title: Text((item[widget.titleKey] ?? '').toString()),
+                  subtitle: Text(_subtitle(item)),
+                );
+              },
+            ),
+          ),
+  );
+}
+
+class PurchasesPage extends StatefulWidget {
+  const PurchasesPage({super.key});
+  @override
+  State<PurchasesPage> createState() => _PurchasesPageState();
+}
+
+class _PurchasesPageState extends State<PurchasesPage> {
+  List<Map<String, Object?>> products = [];
+  List<Map<String, Object?>> suppliers = [];
+  List<Map<String, Object?>> purchases = [];
+  bool loading = false;
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    if (mounted) setState(() => loading = true);
+    try {
+      final result = await Future.wait([
+        Api.getJson('/api/v1/products'),
+        Api.getJson('/api/v1/suppliers'),
+        Api.getJson('/api/v1/purchases'),
+      ]);
+      products = (result[0] as List).map((x) => Map<String, Object?>.from(x as Map)).toList();
+      suppliers = (result[1] as List).map((x) => Map<String, Object?>.from(x as Map)).toList();
+      purchases = (result[2] as List).map((x) => Map<String, Object?>.from(x as Map)).toList();
+      await LocalStore.instance.replaceProducts(products);
+      await LocalStore.instance.replaceRows('suppliers', suppliers);
+      await LocalStore.instance.replaceRows('purchases', purchases);
+    } catch (_) {
+      products = await LocalStore.instance.products();
+      suppliers = await LocalStore.instance.cachedRows('suppliers');
+      purchases = await LocalStore.instance.cachedRows('purchases');
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> addPurchase() async {
+    if (products.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا توجد منتجات للاختيار؛ أضف منتجًا أولًا')));
+      return;
+    }
+    String? productId = products.first['id']?.toString();
+    String? supplierId;
+    final quantity = TextEditingController(text: '1');
+    final cost = TextEditingController(text: '0');
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, setDialog) => AlertDialog(
+        title: const Text('تسجيل مشتريات'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButtonFormField<String>(
+            value: productId, isExpanded: true,
+            decoration: const InputDecoration(labelText: 'المنتج'),
+            items: products.map((x) => DropdownMenuItem(value: x['id'].toString(), child: Text(x['name'].toString()))).toList(),
+            onChanged: (value) => setDialog(() => productId = value),
+          ),
+          DropdownButtonFormField<String?>(
+            value: supplierId, isExpanded: true,
+            decoration: const InputDecoration(labelText: 'المورد (اختياري)'),
+            items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('بدون مورد')),
+              ...suppliers.map((x) => DropdownMenuItem<String?>(value: x['id'].toString(), child: Text(x['name'].toString()))),
+            ],
+            onChanged: (value) => setDialog(() => supplierId = value),
+          ),
+          TextField(controller: quantity, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الكمية')),
+          TextField(controller: cost, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'تكلفة الوحدة بالجنيه')),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حفظ الشراء')),
+        ],
+      )),
+    );
+    if (accepted != true || productId == null) { quantity.dispose(); cost.dispose(); return; }
+    try {
+      final qty = int.tryParse(quantity.text.trim());
+      if (qty == null || qty <= 0) throw Exception('الكمية غير صحيحة');
+      await LocalStore.instance.queuePurchase(
+        productId: productId!, quantity: qty, unitCostPiasters: _parsePiasters(cost.text), supplierId: supplierId,
+      );
+      try { await Api.pushPending(); } catch (_) {}
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ الشراء وتحديث المخزون المحلي؛ ستتم مزامنته تلقائيًا')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally { quantity.dispose(); cost.dispose(); }
+  }
+
+  String _supplierName(dynamic id) {
+    for (final item in suppliers) { if (item['id'] == id) return (item['name'] ?? '').toString(); }
+    return 'غير محدد';
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('المشتريات'), actions: [
+      IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+      IconButton(onPressed: addPurchase, icon: const Icon(Icons.add_shopping_cart)),
+    ]),
+    body: purchases.isEmpty
+        ? const Center(child: Text('لا توجد مشتريات محفوظة.'))
+        : RefreshIndicator(
+            onRefresh: load,
+            child: ListView.separated(
+              padding: const EdgeInsets.all(10), itemCount: purchases.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final item = purchases[index];
+                return ListTile(
+                  leading: const CircleAvatar(child: Icon(Icons.shopping_bag_outlined)),
+                  title: Text(_moneyLabel(item['total_piasters'])),
+                  subtitle: Text('المورد: ' + _supplierName(item['supplier_id']) + ' • ' + (item['created_at'] ?? '').toString()),
+                );
+              },
+            ),
+          ),
+  );
+}
+
+class DebtsPage extends StatefulWidget {
+  const DebtsPage({super.key});
+  @override
+  State<DebtsPage> createState() => _DebtsPageState();
+}
+
+class _DebtsPageState extends State<DebtsPage> {
+  List<Map<String, Object?>> debts = [];
+  List<Map<String, Object?>> customers = [];
+  bool loading = false;
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    if (mounted) setState(() => loading = true);
+    try {
+      final result = await Future.wait([Api.getJson('/api/v1/debts'), Api.getJson('/api/v1/customers')]);
+      debts = (result[0] as List).map((x) => Map<String, Object?>.from(x as Map)).toList();
+      customers = (result[1] as List).map((x) => Map<String, Object?>.from(x as Map)).toList();
+      await LocalStore.instance.replaceRows('debts', debts);
+      await LocalStore.instance.replaceRows('customers', customers);
+    } catch (_) {
+      debts = await LocalStore.instance.cachedRows('debts');
+      customers = await LocalStore.instance.cachedRows('customers');
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  String _customerName(dynamic id) {
+    for (final item in customers) { if (item['id'] == id) return (item['name'] ?? '').toString(); }
+    return 'عميل';
+  }
+
+  Future<void> addDebt() async {
+    if (customers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أضف العميل أولًا')));
+      return;
+    }
+    String? customerId = customers.first['id']?.toString();
+    final amount = TextEditingController();
+    final dueDate = TextEditingController();
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, setDialog) => AlertDialog(
+        title: const Text('إضافة دين على عميل'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButtonFormField<String>(
+            value: customerId, isExpanded: true, decoration: const InputDecoration(labelText: 'العميل'),
+            items: customers.map((x) => DropdownMenuItem(value: x['id'].toString(), child: Text(x['name'].toString()))).toList(),
+            onChanged: (value) => setDialog(() => customerId = value),
+          ),
+          TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'قيمة الدين بالجنيه')),
+          TextField(controller: dueDate, decoration: const InputDecoration(labelText: 'تاريخ الاستحقاق (اختياري)', hintText: 'YYYY-MM-DD')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حفظ الدين')),
+        ],
+      )),
+    );
+    if (accepted != true || customerId == null) { amount.dispose(); dueDate.dispose(); return; }
+    try {
+      final id = _uuid();
+      final value = _parsePiasters(amount.text);
+      if (value <= 0) throw Exception('قيمة الدين يجب أن تكون أكبر من صفر');
+      final due = dueDate.text.trim();
+      final payload = {
+        'id': id, 'customer_id': customerId, 'amount_piasters': value,
+        if (due.isNotEmpty) 'due_date': due,
+      };
+      await LocalStore.instance.queueEvent('debt.create', payload, table: 'debts', localRow: {
+        'id': id, 'customer_id': customerId, 'original_piasters': value,
+        'remaining_piasters': value, 'status': 'open', 'due_date': due.isEmpty ? null : due,
+      });
+      try { await Api.pushPending(); } catch (_) {}
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ الدين محليًا وسيتم مزامنته عند الاتصال')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally { amount.dispose(); dueDate.dispose(); }
+  }
+
+  Future<void> pay(Map<String, Object?> debt) async {
+    final amount = TextEditingController();
+    final accepted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('تحصيل دفعة'),
+      content: TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ بالجنيه')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('تأكيد التحصيل')),
+      ],
+    ));
+    if (accepted != true) { amount.dispose(); return; }
+    try {
+      final value = _parsePiasters(amount.text);
+      await LocalStore.instance.queueDebtPayment(debt['id'] as String, value);
+      try { await Api.pushPending(); } catch (_) {}
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ التحصيل محليًا وسيتم مزامنته عند الاتصال')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally { amount.dispose(); }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('الديون والتحصيلات'), actions: [
+      IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+      IconButton(onPressed: addDebt, icon: const Icon(Icons.add)),
+    ]),
+    body: debts.isEmpty
+        ? const Center(child: Text('لا توجد ديون مسجلة.'))
+        : RefreshIndicator(
+            onRefresh: load,
+            child: ListView.separated(
+              padding: const EdgeInsets.all(10), itemCount: debts.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final debt = debts[index];
+                final remaining = (debt['remaining_piasters'] as num?)?.toInt() ?? 0;
+                return ListTile(
+                  leading: CircleAvatar(child: Icon(remaining == 0 ? Icons.check : Icons.account_balance_wallet_outlined)),
+                  title: Text(_customerName(debt['customer_id']) + ' — ' + _moneyLabel(remaining)),
+                  subtitle: Text('الأصل: ' + _moneyLabel(debt['original_piasters']) + ' • الحالة: ' + (debt['status'] ?? '').toString()),
+                  trailing: remaining > 0 ? FilledButton.tonal(onPressed: () => pay(debt), child: const Text('تحصيل')) : const Icon(Icons.verified, color: Colors.green),
+                );
+              },
+            ),
+          ),
+  );
+}
+
