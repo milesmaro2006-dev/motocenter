@@ -43,14 +43,14 @@ class LocalStore {
     final dir = await getApplicationSupportDirectory();
     _db = await openDatabase(
       p.join(dir.path, 'motocenter_local.db'),
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('CREATE TABLE products(id TEXT PRIMARY KEY, sku TEXT, name TEXT NOT NULL, quantity INTEGER NOT NULL, purchase_price_piasters INTEGER NOT NULL, sale_price_piasters INTEGER NOT NULL)');
         await db.execute("CREATE TABLE outbox(event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', error TEXT)");
         await _createAuxTables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) await _createAuxTables(db);
+        if (oldVersion < 3) await _createAuxTables(db);
       },
     );
   }
@@ -583,6 +583,7 @@ class _HomePageState extends State<HomePage> {
           ModuleField('notes', 'ملاحظات', multiline: true),
         ],
       ),
+      WorkOrdersPage(canUpdate: role != 'cashier'),
       const DebtsPage(),
       if (role == 'owner') const EmployeesPage(),
       if (manager)
@@ -611,6 +612,7 @@ class _HomePageState extends State<HomePage> {
       const NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'الرئيسية'),
       const NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'المخزون'),
       const NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'العملاء'),
+      const NavigationDestination(icon: Icon(Icons.build_outlined), selectedIcon: Icon(Icons.build), label: 'الصيانة'),
       const NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'الديون'),
       if (role == 'owner') const NavigationDestination(icon: Icon(Icons.badge_outlined), selectedIcon: Icon(Icons.badge), label: 'الموظفون'),
       if (manager) const NavigationDestination(icon: Icon(Icons.local_shipping_outlined), selectedIcon: Icon(Icons.local_shipping), label: 'الموردون'),
@@ -1380,6 +1382,189 @@ class _EmployeesPageState extends State<EmployeesPage> {
                   subtitle: Text((item['username'] ?? '').toString() + ' • ' + _roleName(item['role'])),
                   trailing: Text(active ? 'نشط' : 'موقوف', style: TextStyle(color: active ? Colors.greenAccent : Colors.redAccent)),
                 );
+              },
+            ),
+          ),
+  );
+}
+
+class WorkOrdersPage extends StatefulWidget {
+  final bool canUpdate;
+  const WorkOrdersPage({super.key, required this.canUpdate});
+  @override
+  State<WorkOrdersPage> createState() => _WorkOrdersPageState();
+}
+
+class _WorkOrdersPageState extends State<WorkOrdersPage> {
+  List<Map<String, Object?>> orders = [];
+  List<Map<String, Object?>> customers = [];
+  bool loading = false;
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    if (mounted) setState(() => loading = true);
+    try {
+      final response = await Future.wait([
+        Api.getJson('/api/v1/work-orders'),
+        Api.getJson('/api/v1/customers'),
+      ]);
+      orders = (response[0] as List).map((x) => Map<String, Object?>.from(x as Map)).toList();
+      customers = (response[1] as List).map((x) => Map<String, Object?>.from(x as Map)).toList();
+      await LocalStore.instance.replaceRows('work_orders', orders);
+      await LocalStore.instance.replaceRows('customers', customers);
+    } catch (_) {
+      orders = await LocalStore.instance.cachedRows('work_orders');
+      customers = await LocalStore.instance.cachedRows('customers');
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  String _customerName(dynamic id) {
+    for (final item in customers) {
+      if (item['id'] == id) return (item['name'] ?? '').toString();
+    }
+    return 'عميل غير متاح محليًا';
+  }
+
+  String _statusLabel(dynamic status) {
+    switch (status) {
+      case 'open': return 'جديد';
+      case 'in_progress': return 'قيد التنفيذ';
+      case 'waiting_parts': return 'في انتظار قطع غيار';
+      case 'completed': return 'تم الإصلاح';
+      case 'delivered': return 'تم التسليم';
+      case 'cancelled': return 'ملغي';
+      default: return (status ?? '').toString();
+    }
+  }
+
+  Future<void> addOrder() async {
+    if (customers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أضف العميل أولًا، ثم أنشئ أمر الصيانة')));
+      return;
+    }
+    String? customerId = customers.first['id']?.toString();
+    final motorcycle = TextEditingController();
+    final complaint = TextEditingController();
+    final diagnosis = TextEditingController();
+    final labor = TextEditingController(text: '0');
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, setDialog) => AlertDialog(
+        title: const Text('فتح أمر صيانة'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          DropdownButtonFormField<String>(
+            value: customerId, isExpanded: true,
+            decoration: const InputDecoration(labelText: 'العميل'),
+            items: customers.map((x) => DropdownMenuItem(value: x['id'].toString(), child: Text((x['name'] ?? '').toString()))).toList(),
+            onChanged: (value) => setDialog(() => customerId = value),
+          ),
+          TextField(controller: motorcycle, decoration: const InputDecoration(labelText: 'نوع الموتوسيكل / الموديل')),
+          TextField(controller: complaint, maxLines: 3, decoration: const InputDecoration(labelText: 'شكوى العميل / العطل')),
+          TextField(controller: diagnosis, maxLines: 3, decoration: const InputDecoration(labelText: 'التشخيص المبدئي (اختياري)')),
+          TextField(controller: labor, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'أجرة المصنعية بالجنيه')),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حفظ الأمر')),
+        ],
+      )),
+    );
+    if (accepted != true || customerId == null) {
+      motorcycle.dispose(); complaint.dispose(); diagnosis.dispose(); labor.dispose();
+      return;
+    }
+    try {
+      final id = _uuid();
+      if (complaint.text.trim().length < 3) throw Exception('اكتب وصف العطل بوضوح');
+      final laborPiasters = _parsePiasters(labor.text);
+      final now = DateTime.now().toUtc().toIso8601String();
+      final payload = {
+        'id': id,
+        'customer_id': customerId,
+        'motorcycle': motorcycle.text.trim(),
+        'complaint': complaint.text.trim(),
+        'diagnosis': diagnosis.text.trim(),
+        'labor_cost_piasters': laborPiasters,
+      };
+      await LocalStore.instance.queueEvent('work_order.create', payload, table: 'work_orders', localRow: {
+        ...payload,
+        'status': 'open',
+        'created_at': now,
+        'updated_at': now,
+      });
+      try { await Api.pushPending(); } catch (_) {}
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ أمر الصيانة محليًا وسيتم مزامنته عند الاتصال')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally {
+      motorcycle.dispose(); complaint.dispose(); diagnosis.dispose(); labor.dispose();
+    }
+  }
+
+  Future<void> changeStatus(Map<String, Object?> order, String status) async {
+    try {
+      await LocalStore.instance.queueWorkOrderStatus(order['id'].toString(), status);
+      try { await Api.pushPending(); } catch (_) {}
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ تحديث حالة أمر الصيانة')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('أوامر الصيانة'), actions: [
+      IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+      IconButton(onPressed: addOrder, icon: const Icon(Icons.add_task)),
+    ]),
+    body: orders.isEmpty
+        ? const Center(child: Text('لا توجد أوامر صيانة مسجلة.'))
+        : RefreshIndicator(
+            onRefresh: load,
+            child: ListView.separated(
+              padding: const EdgeInsets.all(10),
+              itemCount: orders.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final order = orders[index];
+                final status = order['status']?.toString() ?? 'open';
+                return Card(child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text(_customerName(order['customer_id']), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16))),
+                      Chip(label: Text(_statusLabel(status))),
+                    ]),
+                    Text((order['motorcycle'] ?? '').toString(), style: const TextStyle(color: Colors.white60)),
+                    const SizedBox(height: 5),
+                    Text((order['complaint'] ?? '').toString(), maxLines: 3, overflow: TextOverflow.ellipsis),
+                    if ((order['diagnosis'] ?? '').toString().isNotEmpty)
+                      Text('التشخيص: ' + order['diagnosis'].toString(), style: const TextStyle(color: Colors.white60)),
+                    const SizedBox(height: 5),
+                    Row(children: [
+                      Expanded(child: Text('المصنعية: ' + _moneyLabel(order['labor_cost_piasters']), style: const TextStyle(color: Colors.white70))),
+                      if (widget.canUpdate)
+                        PopupMenuButton<String>(
+                          tooltip: 'تغيير حالة الأمر',
+                          onSelected: (value) => changeStatus(order, value),
+                          itemBuilder: (context) => const [
+                            PopupMenuItem(value: 'open', child: Text('جديد')),
+                            PopupMenuItem(value: 'in_progress', child: Text('قيد التنفيذ')),
+                            PopupMenuItem(value: 'waiting_parts', child: Text('في انتظار قطع غيار')),
+                            PopupMenuItem(value: 'completed', child: Text('تم الإصلاح')),
+                            PopupMenuItem(value: 'delivered', child: Text('تم التسليم')),
+                            PopupMenuItem(value: 'cancelled', child: Text('إلغاء الأمر')),
+                          ],
+                          child: const Icon(Icons.more_horiz),
+                        ),
+                    ]),
+                  ]),
+                ));
               },
             ),
           ),
