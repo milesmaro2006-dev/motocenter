@@ -36,9 +36,14 @@ class LocalStore {
   }
   Future<List<Map<String, Object?>>> products() => db.query('products', orderBy: 'name');
   Future<void> replaceProducts(List<dynamic> items) async {
-    final batch = db.batch();
-    for (final item in items) { batch.insert('products', Map<String, Object?>.from(item as Map), conflictAlgorithm: ConflictAlgorithm.replace); }
-    await batch.commit(noResult: true);
+    await db.transaction((txn) async {
+      await txn.delete('products');
+      final batch = txn.batch();
+      for (final item in items) {
+        batch.insert('products', Map<String, Object?>.from(item as Map), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await batch.commit(noResult: true);
+    });
   }
   Future<void> queueSale(String productId, int quantity) async {
     final id = _uuid();
