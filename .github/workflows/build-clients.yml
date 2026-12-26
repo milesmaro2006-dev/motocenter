@@ -19,7 +19,7 @@ jobs:
           channel: stable
       - run: flutter create --platforms=windows,android --project-name motocenter .
       - run: flutter pub get
-      - run: flutter build windows --release --dart-define=API_BASE_URL=https://YOUR_API_HOST
+      - run: flutter build windows --release
       - shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../../MotoCenter-Windows-Release.zip
       - uses: actions/upload-artifact@v4
@@ -38,7 +38,7 @@ jobs:
           channel: stable
       - run: flutter create --platforms=windows,android --project-name motocenter .
       - run: flutter pub get
-      - run: flutter build apk --release --dart-define=API_BASE_URL=https://YOUR_API_HOST
+      - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: MotoCenter-Android-APK
