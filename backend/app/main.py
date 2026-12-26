@@ -857,7 +857,7 @@ def create_debt(body: DebtInput, user: User = Depends(require_roles("owner", "ma
     return {"id": debt.id, "original_piasters": debt.original_piasters, "remaining_piasters": debt.remaining_piasters, "status": debt.status}
 
 @app.get("/api/v1/debts")
-def list_debts(user: User = Depends(current_user), db: Session = Depends(db_session)):
+def list_debts(user: User = Depends(require_roles("owner", "manager", "cashier")), db: Session = Depends(db_session)):
     rows = db.scalars(select(CustomerDebt).order_by(CustomerDebt.created_at.desc()).limit(1000)).all()
     return [{"id": x.id, "customer_id": x.customer_id, "original_piasters": x.original_piasters, "remaining_piasters": x.remaining_piasters, "status": x.status, "due_date": x.due_date} for x in rows]
 
@@ -904,8 +904,20 @@ def create_expense(body: ExpenseInput, user: User = Depends(require_roles("owner
 def list_expenses(user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
     return [{"id": x.id, "title": x.title, "amount_piasters": x.amount_piasters, "notes": x.notes, "created_at": x.created_at.isoformat()} for x in db.scalars(select(Expense).order_by(Expense.created_at.desc()).limit(1000)).all()]
 
+@app.get("/api/v1/dashboard/operations")
+def operations_dashboard(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    products = db.scalars(select(Product).where(Product.active.is_(True))).all()
+    open_orders = db.scalar(select(WorkOrder.id).where(WorkOrder.status.in_(["open", "in_progress", "waiting_parts"])).limit(10000))
+    return {
+        "products_count": len(products),
+        "stock_units": sum(p.quantity for p in products),
+        "low_stock_count": sum(1 for p in products if p.quantity <= 3),
+        "open_work_orders_count": 1 if open_orders else 0,
+    }
+
+
 @app.get("/api/v1/dashboard")
-def dashboard(user: User = Depends(current_user), db: Session = Depends(db_session)):
+def dashboard(user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
     products = db.scalars(select(Product).where(Product.active.is_(True))).all()
     debts = db.scalars(select(CustomerDebt).where(CustomerDebt.remaining_piasters > 0)).all()
     sales = db.scalars(select(Sale)).all()
