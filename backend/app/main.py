@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import uuid
@@ -8,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 import jwt
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -15,6 +17,8 @@ from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, select, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./motocenter_dev.db")
 JWT_SECRET = os.getenv("JWT_SECRET", "")
@@ -160,7 +164,7 @@ def health():
 
 @app.post("/api/v1/setup/owner", status_code=201)
 def setup_owner(body: OwnerSetup, x_bootstrap_key: str | None = Header(default=None), db: Session = Depends(db_session)):
-    if not BOOTSTRAP_KEY or not x_bootstrap_key or not hashlib.sha256(x_bootstrap_key.encode()).digest() == hashlib.sha256(BOOTSTRAP_KEY.encode()).digest():
+    if not BOOTSTRAP_KEY or not x_bootstrap_key or not hmac.compare_digest(x_bootstrap_key, BOOTSTRAP_KEY):
         raise HTTPException(status_code=403, detail="مفتاح التهيئة غير صحيح")
     if db.scalar(select(User.id).limit(1)):
         raise HTTPException(status_code=409, detail="تم إنشاء المالك بالفعل؛ عطّل مفتاح التهيئة")
