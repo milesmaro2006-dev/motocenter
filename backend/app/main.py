@@ -147,6 +147,8 @@ class SyncItem(BaseModel):
         "debt.create",
         "debt.payment",
         "expense.create",
+        "work_order.create",
+        "work_order.status",
     ]
     payload: dict[str, Any]
 
@@ -399,6 +401,8 @@ def process_offline_event(event: SyncItem, device_id: str, user: User, db: Sessi
         "debt.create": {"owner", "manager", "cashier"},
         "debt.payment": {"owner", "manager", "cashier"},
         "expense.create": {"owner", "manager"},
+        "work_order.create": {"owner", "manager", "cashier", "technician"},
+        "work_order.status": {"owner", "manager", "technician"},
     }
     if user.role not in allowed_roles.get(event.event_type, set()):
         raise HTTPException(status_code=403, detail="ليس لديك صلاحية لمزامنة هذه العملية")
@@ -538,6 +542,28 @@ def process_offline_event(event: SyncItem, device_id: str, user: User, db: Sessi
             entity_type = "expense"
             db.add(Expense(id=entity_id, user_id=user.id, **body.model_dump()))
 
+        elif event.event_type == "work_order.create":
+            body = WorkOrderInput.model_validate(payload)
+            entity_id = str(uuid.UUID(str(payload.get("id") or uuid.uuid4())))
+            entity_type = "work_order"
+            if not db.get(Customer, body.customer_id):
+                raise HTTPException(status_code=404, detail="العميل غير موجود")
+            if db.get(WorkOrder, entity_id):
+                raise HTTPException(status_code=409, detail="أمر الصيانة موجود بالفعل")
+            db.add(WorkOrder(id=entity_id, created_by=user.id, status="open", **body.model_dump()))
+            db.add(AuditLog(user_id=user.id, action="work_order.create", entity_id=entity_id, details_json=json.dumps(body.model_dump(), ensure_ascii=False)))
+
+        elif event.event_type == "work_order.status":
+            body = WorkOrderStatusInput.model_validate(payload)
+            entity_id = str(uuid.UUID(str(payload.get("work_order_id", ""))))
+            entity_type = "work_order"
+            order = db.get(WorkOrder, entity_id)
+            if not order:
+                raise HTTPException(status_code=404, detail="أمر الصيانة غير موجود")
+            order.status = body.status
+            order.updated_at = datetime.now(timezone.utc)
+            db.add(AuditLog(user_id=user.id, action="work_order.status", entity_id=entity_id, details_json=json.dumps({"status": body.status}, ensure_ascii=False)))
+
         else:
             raise HTTPException(status_code=422, detail="نوع العملية غير مدعوم")
 
@@ -671,6 +697,19 @@ class Expense(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
+class WorkOrder(Base):
+    __tablename__ = "work_orders"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    customer_id: Mapped[str] = mapped_column(ForeignKey("customers.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    motorcycle: Mapped[str] = mapped_column(String(120), default="")
+    complaint: Mapped[str] = mapped_column(Text)
+    diagnosis: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="open", index=True)
+    labor_cost_piasters: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
 class StockMovement(Base):
     __tablename__ = "stock_movements"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -715,6 +754,43 @@ class ExpenseInput(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     amount_piasters: int = Field(gt=0)
     notes: str = Field(default="", max_length=2000)
+
+class WorkOrderInput(BaseModel):
+    customer_id: str
+    motorcycle: str = Field(default="", max_length=120)
+    complaint: str = Field(min_length=3, max_length=3000)
+    diagnosis: str = Field(default="", max_length=3000)
+    labor_cost_piasters: int = Field(default=0, ge=0, le=1000000000)
+
+class WorkOrderStatusInput(BaseModel):
+    status: Literal["open", "in_progress", "waiting_parts", "completed", "delivered", "cancelled"]
+
+@app.post("/api/v1/work-orders", status_code=201)
+def create_work_order(body: WorkOrderInput, user: User = Depends(require_roles("owner", "manager", "cashier", "technician")), db: Session = Depends(db_session)):
+    if not db.get(Customer, body.customer_id):
+        raise HTTPException(status_code=404, detail="العميل غير موجود")
+    order = WorkOrder(created_by=user.id, **body.model_dump())
+    db.add(order)
+    db.flush()
+    db.add(AuditLog(user_id=user.id, action="work_order.create", entity_id=order.id, details_json=json.dumps(body.model_dump(), ensure_ascii=False)))
+    db.commit()
+    return {"id": order.id, "customer_id": order.customer_id, "motorcycle": order.motorcycle, "complaint": order.complaint, "diagnosis": order.diagnosis, "status": order.status, "labor_cost_piasters": order.labor_cost_piasters, "created_at": order.created_at.isoformat()}
+
+@app.get("/api/v1/work-orders")
+def list_work_orders(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    rows = db.scalars(select(WorkOrder).order_by(WorkOrder.created_at.desc()).limit(1000)).all()
+    return [{"id": x.id, "customer_id": x.customer_id, "motorcycle": x.motorcycle, "complaint": x.complaint, "diagnosis": x.diagnosis, "status": x.status, "labor_cost_piasters": x.labor_cost_piasters, "created_at": x.created_at.isoformat(), "updated_at": x.updated_at.isoformat()} for x in rows]
+
+@app.post("/api/v1/work-orders/{work_order_id}/status")
+def update_work_order_status(work_order_id: str, body: WorkOrderStatusInput, user: User = Depends(require_roles("owner", "manager", "technician")), db: Session = Depends(db_session)):
+    order = db.get(WorkOrder, work_order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="أمر الصيانة غير موجود")
+    order.status = body.status
+    order.updated_at = datetime.now(timezone.utc)
+    db.add(AuditLog(user_id=user.id, action="work_order.status", entity_id=order.id, details_json=json.dumps({"status": body.status})))
+    db.commit()
+    return {"id": order.id, "status": order.status, "updated_at": order.updated_at.isoformat()}
 
 @app.post("/api/v1/customers", status_code=201)
 def create_customer(body: CustomerInput, user: User = Depends(current_user), db: Session = Depends(db_session)):
