@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError
 from pwdlib import PasswordHash
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, select, update
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -907,12 +907,12 @@ def list_expenses(user: User = Depends(require_roles("owner", "manager")), db: S
 @app.get("/api/v1/dashboard/operations")
 def operations_dashboard(user: User = Depends(current_user), db: Session = Depends(db_session)):
     products = db.scalars(select(Product).where(Product.active.is_(True))).all()
-    open_orders = db.scalar(select(WorkOrder.id).where(WorkOrder.status.in_(["open", "in_progress", "waiting_parts"])).limit(10000))
+    open_orders = db.scalar(select(func.count(WorkOrder.id)).where(WorkOrder.status.in_(["open", "in_progress", "waiting_parts"]))) or 0
     return {
         "products_count": len(products),
         "stock_units": sum(p.quantity for p in products),
         "low_stock_count": sum(1 for p in products if p.quantity <= 3),
-        "open_work_orders_count": 1 if open_orders else 0,
+        "open_work_orders_count": open_orders,
     }
 
 
