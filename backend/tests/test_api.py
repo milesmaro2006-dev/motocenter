@@ -390,3 +390,33 @@ def test_technician_cannot_read_financial_dashboards_or_debts():
     assert client.get("/api/v1/debts", headers=tech_headers).status_code == 403
     assert client.get("/api/v1/dashboard/operations", headers=tech_headers).status_code == 200
     assert client.get("/api/v1/work-orders", headers=tech_headers).status_code == 200
+
+
+def test_owner_can_deactivate_employee_and_revoke_sessions():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    username = "deactivate_" + uuid.uuid4().hex[:8]
+    created = client.post(
+        "/api/v1/users?role=cashier",
+        headers=headers,
+        json={"username": username, "full_name": "Temporary Cashier", "password": "Strong-Test-Pass-123"},
+    )
+    assert created.status_code == 201, created.text
+    login = client.post("/api/v1/auth/login", json={"username": username, "password": "Strong-Test-Pass-123"})
+    assert login.status_code == 200, login.text
+    employee_id = created.json()["id"]
+    changed = client.post(
+        f"/api/v1/users/{employee_id}/status",
+        headers=headers,
+        json={"active": False},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["active"] is False
+    rejected_login = client.post("/api/v1/auth/login", json={"username": username, "password": "Strong-Test-Pass-123"})
+    assert rejected_login.status_code == 401
+
+    owner_login = client.post("/api/v1/auth/login", json={"username": "testowner", "password": "Strong-Test-Pass-123"})
+    owner_headers = {"Authorization": f"Bearer {owner_login.json()['access_token']}"}
+    owner_id = owner_login.json()["user"]["id"]
+    self_disable = client.post(f"/api/v1/users/{owner_id}/status", headers=owner_headers, json={"active": False})
+    assert self_disable.status_code == 409, self_disable.text
