@@ -102,10 +102,37 @@ class LocalStore {
   Future<void> replaceRows(String table, List<dynamic> items) async {
     if (!_cacheTables.contains(table)) throw ArgumentError.value(table, 'table');
     await db.transaction((txn) async {
+      final oldRows = await txn.query(table);
+      final unresolved = await txn.query('outbox', where: "state IN ('pending', 'conflict')");
+      final preserveIds = <String>{};
+      final tableByEvent = {
+        'customer.create': 'customers',
+        'supplier.create': 'suppliers',
+        'purchase.create': 'purchases',
+        'debt.create': 'debts',
+        'expense.create': 'expenses',
+      };
+      for (final event in unresolved) {
+        if (tableByEvent[event['event_type']] != table) continue;
+        final eventType = event['event_type'];
+        final payload = jsonDecode(event['payload'] as String) as Map<String, dynamic>;
+        final localId = eventType == 'purchase.create' ? event['event_id'] : payload['id'];
+        if (localId != null) preserveIds.add(localId.toString());
+      }
+
       await txn.delete(table);
       final batch = txn.batch();
+      final remoteIds = <String>{};
       for (final item in items) {
-        batch.insert(table, Map<String, Object?>.from(item as Map), conflictAlgorithm: ConflictAlgorithm.replace);
+        final row = Map<String, Object?>.from(item as Map);
+        remoteIds.add(row['id'].toString());
+        batch.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      for (final row in oldRows) {
+        final id = row['id']?.toString();
+        if (id != null && preserveIds.contains(id) && !remoteIds.contains(id)) {
+          batch.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
       }
       await batch.commit(noResult: true);
     });
