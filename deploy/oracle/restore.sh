@@ -8,11 +8,12 @@ cd "$(dirname "$0")"
 set -a
 source ./.env
 set +a
-echo "WARNING: this replaces all current MotoCenter database contents."
+echo "WARNING: this irreversibly replaces all current MotoCenter database contents."
 read -r -p "Type RESTORE to continue: " CONFIRM
 [[ "$CONFIRM" == "RESTORE" ]] || { echo "Cancelled."; exit 1; }
 gzip -t "$1"
 docker compose stop api
-gzip -dc "$1" | docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public; GRANT ALL ON SCHEMA public TO $POSTGRES_USER; GRANT ALL ON SCHEMA public TO public;"
+gzip -dc "$1" | docker compose exec -T db psql -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" -d "$POSTGRES_DB"
 docker compose start api
 echo "Restore command completed. Verify /health and application data."
