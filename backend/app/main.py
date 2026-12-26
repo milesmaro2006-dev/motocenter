@@ -17,6 +17,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from pwdlib import PasswordHash
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 load_dotenv()
@@ -211,7 +212,16 @@ def refresh(body: RefreshInput, db: Session = Depends(db_session)):
     user = db.get(User, session.user_id)
     if not user or not user.active:
         raise HTTPException(status_code=401, detail="الحساب غير نشط")
-    session.revoked = True
+    # Atomic compare-and-set: two concurrent refresh requests cannot both rotate
+    # the same one-time token successfully.
+    changed = db.execute(
+        update(RefreshSession)
+        .where(RefreshSession.id == session.id, RefreshSession.revoked.is_(False))
+        .values(revoked=True)
+        .execution_options(synchronize_session=False)
+    )
+    if changed.rowcount != 1:
+        raise HTTPException(status_code=401, detail="تم استخدام رمز التجديد بالفعل؛ سجّل الدخول مجددًا")
     replacement = issue_refresh_token(user, db)
     db.commit()
     return {"access_token": issue_token(user), "refresh_token": replacement, "token_type": "bearer", "expires_in": ACCESS_TOKEN_MINUTES * 60}
@@ -255,42 +265,83 @@ def process_sale(event: SyncItem, device_id: str, user: User, db: Session) -> di
         event_uuid = str(uuid.UUID(event.event_id))
     except ValueError:
         raise HTTPException(status_code=422, detail="event_id يجب أن يكون UUID صالحًا")
-    payload_hash = hashlib.sha256(json.dumps(event.payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    payload_hash = hashlib.sha256(
+        json.dumps(event.payload, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
     previous = db.get(SyncEvent, event_uuid)
     if previous:
-        if previous.payload_hash != payload_hash or previous.event_type != event.event_type:
-            raise HTTPException(status_code=409, detail="event_id مستخدم سابقًا بمحتوى مختلف")
+        if (
+            previous.payload_hash != payload_hash
+            or previous.event_type != event.event_type
+            or previous.user_id != user.id
+            or previous.device_id != device_id
+        ):
+            raise HTTPException(status_code=409, detail="event_id مستخدم سابقًا ببيانات أو جهاز أو حساب مختلف")
         return json.loads(previous.result_json)
+
     lines = event.payload.get("lines")
-    if not isinstance(lines, list) or not lines:
-        raise HTTPException(status_code=422, detail="الفاتورة يجب أن تحتوي على صنف واحد على الأقل")
-    sale_id = str(uuid.uuid4())
-    total = 0
+    if not isinstance(lines, list) or not 1 <= len(lines) <= 200:
+        raise HTTPException(status_code=422, detail="الفاتورة يجب أن تحتوي من صنف واحد إلى 200 صنف")
+
     prepared = []
+    seen_products: set[str] = set()
     for line in lines:
-        product_id = str(line.get("product_id", ""))
+        if not isinstance(line, dict):
+            raise HTTPException(status_code=422, detail="بيانات أحد أصناف الفاتورة غير صالحة")
+        try:
+            product_id = str(uuid.UUID(str(line.get("product_id", ""))))
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(status_code=422, detail="معرّف أحد المنتجات غير صالح")
+        if product_id in seen_products:
+            raise HTTPException(status_code=422, detail="يجب دمج الكميات المكررة للصنف في سطر واحد")
+        seen_products.add(product_id)
+
         qty = line.get("quantity")
-        if not isinstance(qty, int) or isinstance(qty, bool) or qty <= 0:
+        if not isinstance(qty, int) or isinstance(qty, bool) or not 1 <= qty <= 100000:
             raise HTTPException(status_code=422, detail="كمية الصنف غير صحيحة")
         product = db.get(Product, product_id)
         if not product or not product.active:
             raise HTTPException(status_code=404, detail="أحد المنتجات غير موجود")
-        # Atomic conditional decrement prevents negative stock when two clients sell concurrently.
-        changed = db.execute(update(Product).where(Product.id == product_id, Product.quantity >= qty).values(quantity=Product.quantity - qty))
+        prepared.append((product, qty, product.sale_price_piasters, product.purchase_price_piasters))
+
+    # Claim the event ID inside the event savepoint before touching stock. The
+    # unique primary key serializes concurrent replays on PostgreSQL as well.
+    claim = SyncEvent(
+        event_id=event_uuid,
+        device_id=device_id,
+        user_id=user.id,
+        event_type=event.event_type,
+        payload_hash=payload_hash,
+        result_json="{}",
+    )
+    db.add(claim)
+    db.flush()
+
+    total = 0
+    for product, qty, price, cost in prepared:
+        # Atomic conditional decrement prevents negative stock when clients sync concurrently.
+        changed = db.execute(
+            update(Product)
+            .where(Product.id == product.id, Product.quantity >= qty, Product.active.is_(True))
+            .values(quantity=Product.quantity - qty)
+        )
         if changed.rowcount != 1:
             raise HTTPException(status_code=409, detail=f"المخزون غير كافٍ للصنف: {product.name}")
-        price = product.sale_price_piasters
         total += price * qty
-        prepared.append((product, qty, price, product.purchase_price_piasters))
+
+    sale_id = str(uuid.uuid4())
     sale = Sale(id=sale_id, event_id=event_uuid, user_id=user.id, total_piasters=total)
     db.add(sale)
     for product, qty, price, cost in prepared:
         db.add(SaleLine(sale_id=sale_id, product_id=product.id, quantity=qty, unit_price_piasters=price, unit_cost_piasters=cost))
         db.add(StockMovement(product_id=product.id, user_id=user.id, movement_type="sale", quantity_delta=-qty, reference_id=sale_id))
+
     result = {"status": "accepted", "event_id": event_uuid, "sale_id": sale_id, "total_piasters": total}
-    db.add(SyncEvent(event_id=event_uuid, device_id=device_id, user_id=user.id, event_type=event.event_type, payload_hash=payload_hash, result_json=json.dumps(result)))
+    claim.result_json = json.dumps(result, ensure_ascii=False)
     db.add(AuditLog(user_id=user.id, action="sale.create", entity_id=sale_id, details_json=json.dumps({"event_id": event_uuid, "total_piasters": total})))
     return result
+
 
 @app.post("/api/v1/sync/push")
 def sync_push(batch: SyncBatch, user: User = Depends(require_roles("owner", "manager", "cashier")), db: Session = Depends(db_session)):
@@ -302,6 +353,23 @@ def sync_push(batch: SyncBatch, user: User = Depends(require_roles("owner", "man
                 results.append(process_sale(event, batch.device_id, user, db))
         except HTTPException as exc:
             results.append({"status": "rejected", "event_id": event.event_id, "code": exc.status_code, "reason": exc.detail})
+        except IntegrityError:
+            # A concurrent request may have claimed this UUID first. Only acknowledge
+            # it as a replay when the persisted owner, device, type and payload match.
+            try:
+                event_uuid = str(uuid.UUID(event.event_id))
+            except ValueError:
+                event_uuid = ""
+            previous = db.get(SyncEvent, event_uuid) if event_uuid else None
+            payload_hash = hashlib.sha256(
+                json.dumps(event.payload, sort_keys=True, ensure_ascii=False).encode()
+            ).hexdigest()
+            if previous and previous.user_id == user.id and previous.device_id == batch.device_id and previous.event_type == event.event_type and previous.payload_hash == payload_hash:
+                results.append(json.loads(previous.result_json))
+            elif previous:
+                results.append({"status": "rejected", "event_id": event.event_id, "code": 409, "reason": "event_id مستخدم سابقًا ببيانات مختلفة"})
+            else:
+                raise
     db.commit()
     return {"results": results, "server_time": datetime.now(timezone.utc).isoformat()}
 
