@@ -26,14 +26,32 @@ Future<void> main() async {
 class LocalStore {
   LocalStore._();
   static final instance = LocalStore._();
+  static const _cacheTables = {'customers', 'suppliers', 'purchases', 'debts', 'expenses'};
   Database? _db;
   Database get db => _db!;
+
+  Future<void> _createAuxTables(DatabaseExecutor db) async {
+    await db.execute('CREATE TABLE IF NOT EXISTS customers(id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, motorcycle TEXT, notes TEXT)');
+    await db.execute('CREATE TABLE IF NOT EXISTS suppliers(id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, notes TEXT)');
+    await db.execute('CREATE TABLE IF NOT EXISTS purchases(id TEXT PRIMARY KEY, supplier_id TEXT, total_piasters INTEGER NOT NULL, created_at TEXT)');
+    await db.execute('CREATE TABLE IF NOT EXISTS debts(id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, original_piasters INTEGER NOT NULL, remaining_piasters INTEGER NOT NULL, status TEXT NOT NULL, due_date TEXT)');
+    await db.execute('CREATE TABLE IF NOT EXISTS expenses(id TEXT PRIMARY KEY, title TEXT NOT NULL, amount_piasters INTEGER NOT NULL, notes TEXT, created_at TEXT)');
+  }
+
   Future<void> open() async {
     final dir = await getApplicationSupportDirectory();
-    _db = await openDatabase(p.join(dir.path, 'motocenter_local.db'), version: 1, onCreate: (db, version) async {
-      await db.execute('CREATE TABLE products(id TEXT PRIMARY KEY, sku TEXT, name TEXT NOT NULL, quantity INTEGER NOT NULL, purchase_price_piasters INTEGER NOT NULL, sale_price_piasters INTEGER NOT NULL)');
-      await db.execute("CREATE TABLE outbox(event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', error TEXT)");
-    });
+    _db = await openDatabase(
+      p.join(dir.path, 'motocenter_local.db'),
+      version: 2,
+      onCreate: (db, version) async {
+        await db.execute('CREATE TABLE products(id TEXT PRIMARY KEY, sku TEXT, name TEXT NOT NULL, quantity INTEGER NOT NULL, purchase_price_piasters INTEGER NOT NULL, sale_price_piasters INTEGER NOT NULL)');
+        await db.execute("CREATE TABLE outbox(event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', error TEXT)");
+        await _createAuxTables(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) await _createAuxTables(db);
+      },
+    );
   }
   Future<List<Map<String, Object?>>> products() => db.query('products', orderBy: 'name');
   Future<void> replaceProducts(List<dynamic> items) async {
@@ -75,6 +93,70 @@ class LocalStore {
       db.update('outbox', {'state': state, 'error': error}, where: 'event_id = ?', whereArgs: [id]);
   Future<void> retryEvent(String id) =>
       db.update('outbox', {'state': 'pending', 'error': null}, where: 'event_id = ? AND state = ?', whereArgs: [id, 'conflict']);
+
+  Future<List<Map<String, Object?>>> cachedRows(String table) {
+    if (!_cacheTables.contains(table)) throw ArgumentError.value(table, 'table');
+    return db.query(table, orderBy: table == 'expenses' || table == 'purchases' ? 'created_at DESC' : 'name');
+  }
+
+  Future<void> replaceRows(String table, List<dynamic> items) async {
+    if (!_cacheTables.contains(table)) throw ArgumentError.value(table, 'table');
+    await db.transaction((txn) async {
+      await txn.delete(table);
+      final batch = txn.batch();
+      for (final item in items) {
+        batch.insert(table, Map<String, Object?>.from(item as Map), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<String> queueEvent(
+    String eventType,
+    Map<String, dynamic> payload, {
+    String? table,
+    Map<String, Object?>? localRow,
+  }) async {
+    if (table != null && !_cacheTables.contains(table)) throw ArgumentError.value(table, 'table');
+    final eventId = _uuid();
+    await db.transaction((txn) async {
+      await txn.insert('outbox', {
+        'event_id': eventId,
+        'event_type': eventType,
+        'payload': jsonEncode(payload),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'state': 'pending',
+      });
+      if (table != null && localRow != null) {
+        await txn.insert(table, localRow, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+    return eventId;
+  }
+
+  Future<String> queueDebtPayment(String debtId, int amountPiasters) async {
+    if (amountPiasters <= 0) throw ArgumentError.value(amountPiasters, 'amountPiasters');
+    final eventId = _uuid();
+    await db.transaction((txn) async {
+      final rows = await txn.query('debts', where: 'id = ?', whereArgs: [debtId], limit: 1);
+      if (rows.isEmpty) throw Exception('الدين غير موجود في البيانات المحلية');
+      final remaining = rows.first['remaining_piasters'] as int;
+      if (amountPiasters > remaining) throw Exception('قيمة التحصيل أكبر من المتبقي');
+      final next = remaining - amountPiasters;
+      await txn.update('debts', {
+        'remaining_piasters': next,
+        'status': next == 0 ? 'paid' : 'partial',
+      }, where: 'id = ?', whereArgs: [debtId]);
+      await txn.insert('outbox', {
+        'event_id': eventId,
+        'event_type': 'debt.payment',
+        'payload': jsonEncode({'debt_id': debtId, 'amount_piasters': amountPiasters}),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'state': 'pending',
+      });
+    });
+    return eventId;
+  }
 }
 
 String _uuid() {
@@ -120,6 +202,53 @@ class Api {
     final token = await secureStorage.read(key: 'access_token');
     return {'Content-Type': 'application/json', if (auth && token != null) 'Authorization': 'Bearer $token'};
   }
+
+  static Future<http.Response> request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    Future<http.Response> send() async {
+      final uri = await endpoint(path);
+      final requestHeaders = await headers();
+      final encoded = body == null ? null : jsonEncode(body);
+      switch (method) {
+        case 'GET':
+          return http.get(uri, headers: requestHeaders).timeout(const Duration(seconds: 15));
+        case 'POST':
+          return http.post(uri, headers: requestHeaders, body: encoded).timeout(const Duration(seconds: 20));
+        default:
+          throw ArgumentError.value(method, 'method', 'Unsupported API method');
+      }
+    }
+
+    var response = await send();
+    if (response.statusCode == 401) {
+      await refreshTokens();
+      response = await send();
+    }
+    return response;
+  }
+
+  static dynamic decodeResponse(http.Response response) {
+    dynamic data;
+    try {
+      data = response.body.isEmpty ? null : jsonDecode(response.body);
+    } catch (_) {
+      throw Exception('استجابة غير مفهومة من الخادم (${response.statusCode})');
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final detail = data is Map ? data['detail'] : null;
+      throw Exception(detail?.toString() ?? 'فشل الطلب (${response.statusCode})');
+    }
+    return data;
+  }
+
+  static Future<dynamic> getJson(String path) async =>
+      decodeResponse(await request('GET', path));
+
+  static Future<dynamic> postJson(String path, Map<String, dynamic> body) async =>
+      decodeResponse(await request('POST', path, body: body));
   static Future<Map<String, dynamic>> login(String username, String password) async {
     final response = await http.post(await endpoint('/api/v1/auth/login'), headers: await headers(auth: false), body: jsonEncode({'username': username, 'password': password})).timeout(const Duration(seconds: 12));
     final data = jsonDecode(response.body) as Map<String, dynamic>;
