@@ -97,7 +97,6 @@ class AuditLog(Base):
     details_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
-Base.metadata.create_all(engine)
 app = FastAPI(title="MotoCenter API", version="2.0.0", description="Shared workshop API for Windows and Android")
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip()]
 if origins:
@@ -264,3 +263,230 @@ def sync_push(batch: SyncBatch, user: User = Depends(require_roles("owner", "man
 def sync_status(user: User = Depends(current_user), db: Session = Depends(db_session)):
     count = db.scalar(select(SyncEvent.event_id).limit(1))
     return {"connected": True, "has_events": bool(count), "server_time": datetime.now(timezone.utc).isoformat()}
+
+
+# --- Extended workshop domain: customers, suppliers, purchases, debts, payments, expenses ---
+class Customer(Base):
+    __tablename__ = "customers"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    motorcycle: Mapped[str] = mapped_column(String(120), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class Supplier(Base):
+    __tablename__ = "suppliers"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name: Mapped[str] = mapped_column(String(160))
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+class Purchase(Base):
+    __tablename__ = "purchases"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    supplier_id: Mapped[str | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    total_piasters: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class PurchaseLine(Base):
+    __tablename__ = "purchase_lines"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    purchase_id: Mapped[str] = mapped_column(ForeignKey("purchases.id"), index=True)
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_cost_piasters: Mapped[int] = mapped_column(Integer)
+
+class CustomerDebt(Base):
+    __tablename__ = "customer_debts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    customer_id: Mapped[str] = mapped_column(ForeignKey("customers.id"), index=True)
+    sale_id: Mapped[str | None] = mapped_column(ForeignKey("sales.id"), nullable=True)
+    original_piasters: Mapped[int] = mapped_column(Integer)
+    remaining_piasters: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class DebtPayment(Base):
+    __tablename__ = "debt_payments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    debt_id: Mapped[str] = mapped_column(ForeignKey("customer_debts.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    amount_piasters: Mapped[int] = mapped_column(Integer)
+    idempotency_key: Mapped[str] = mapped_column(String(36), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class Expense(Base):
+    __tablename__ = "expenses"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    title: Mapped[str] = mapped_column(String(180))
+    amount_piasters: Mapped[int] = mapped_column(Integer)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    product_id: Mapped[str] = mapped_column(ForeignKey("products.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    movement_type: Mapped[str] = mapped_column(String(24))
+    quantity_delta: Mapped[int] = mapped_column(Integer)
+    reference_id: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class CustomerInput(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    phone: str = Field(default="", max_length=40)
+    motorcycle: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=2000)
+
+class SupplierInput(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    phone: str = Field(default="", max_length=40)
+    notes: str = Field(default="", max_length=2000)
+
+class PurchaseLineInput(BaseModel):
+    product_id: str
+    quantity: int = Field(gt=0, le=100000)
+    unit_cost_piasters: int = Field(ge=0, le=100000000)
+
+class PurchaseInput(BaseModel):
+    supplier_id: str | None = None
+    lines: list[PurchaseLineInput] = Field(min_length=1, max_length=200)
+
+class DebtInput(BaseModel):
+    customer_id: str
+    amount_piasters: int = Field(gt=0)
+    due_date: str | None = Field(default=None, pattern=r"^\\d{4}-\\d{2}-\\d{2}$")
+
+class PaymentInput(BaseModel):
+    amount_piasters: int = Field(gt=0)
+    idempotency_key: str
+
+class ExpenseInput(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    amount_piasters: int = Field(gt=0)
+    notes: str = Field(default="", max_length=2000)
+
+@app.post("/api/v1/customers", status_code=201)
+def create_customer(body: CustomerInput, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    item = Customer(**body.model_dump())
+    db.add(item)
+    db.commit()
+    return {"id": item.id, **body.model_dump()}
+
+@app.get("/api/v1/customers")
+def list_customers(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    return [{"id": x.id, "name": x.name, "phone": x.phone, "motorcycle": x.motorcycle, "notes": x.notes} for x in db.scalars(select(Customer).order_by(Customer.name)).all()]
+
+@app.post("/api/v1/suppliers", status_code=201)
+def create_supplier(body: SupplierInput, user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
+    item = Supplier(**body.model_dump())
+    db.add(item)
+    db.commit()
+    return {"id": item.id, **body.model_dump()}
+
+@app.get("/api/v1/suppliers")
+def list_suppliers(user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
+    return [{"id": x.id, "name": x.name, "phone": x.phone, "notes": x.notes} for x in db.scalars(select(Supplier).order_by(Supplier.name)).all()]
+
+@app.post("/api/v1/purchases", status_code=201)
+def create_purchase(body: PurchaseInput, user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
+    if body.supplier_id and not db.get(Supplier, body.supplier_id):
+        raise HTTPException(status_code=404, detail="المورد غير موجود")
+    purchase = Purchase(supplier_id=body.supplier_id, user_id=user.id, total_piasters=0)
+    db.add(purchase)
+    db.flush()
+    total = 0
+    for line in body.lines:
+        product = db.get(Product, line.product_id)
+        if not product:
+            raise HTTPException(status_code=404, detail="أحد المنتجات غير موجود")
+        total += line.quantity * line.unit_cost_piasters
+        product.quantity += line.quantity
+        product.purchase_price_piasters = line.unit_cost_piasters
+        db.add(PurchaseLine(purchase_id=purchase.id, product_id=product.id, quantity=line.quantity, unit_cost_piasters=line.unit_cost_piasters))
+        db.add(StockMovement(product_id=product.id, user_id=user.id, movement_type="purchase", quantity_delta=line.quantity, reference_id=purchase.id))
+    purchase.total_piasters = total
+    db.add(AuditLog(user_id=user.id, action="purchase.create", entity_id=purchase.id, details_json=json.dumps({"total_piasters": total})))
+    db.commit()
+    return {"id": purchase.id, "total_piasters": total, "status": "posted"}
+
+@app.get("/api/v1/purchases")
+def list_purchases(user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
+    return [{"id": x.id, "supplier_id": x.supplier_id, "total_piasters": x.total_piasters, "created_at": x.created_at.isoformat()} for x in db.scalars(select(Purchase).order_by(Purchase.created_at.desc()).limit(500)).all()]
+
+@app.post("/api/v1/debts", status_code=201)
+def create_debt(body: DebtInput, user: User = Depends(require_roles("owner", "manager", "cashier")), db: Session = Depends(db_session)):
+    if not db.get(Customer, body.customer_id):
+        raise HTTPException(status_code=404, detail="العميل غير موجود")
+    debt = CustomerDebt(customer_id=body.customer_id, original_piasters=body.amount_piasters, remaining_piasters=body.amount_piasters, due_date=body.due_date)
+    db.add(debt)
+    db.commit()
+    return {"id": debt.id, "original_piasters": debt.original_piasters, "remaining_piasters": debt.remaining_piasters, "status": debt.status}
+
+@app.get("/api/v1/debts")
+def list_debts(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    rows = db.scalars(select(CustomerDebt).order_by(CustomerDebt.created_at.desc()).limit(1000)).all()
+    return [{"id": x.id, "customer_id": x.customer_id, "original_piasters": x.original_piasters, "remaining_piasters": x.remaining_piasters, "status": x.status, "due_date": x.due_date} for x in rows]
+
+@app.post("/api/v1/debts/{debt_id}/payments", status_code=201)
+def pay_debt(debt_id: str, body: PaymentInput, user: User = Depends(require_roles("owner", "manager", "cashier")), db: Session = Depends(db_session)):
+    try:
+        key = str(uuid.UUID(body.idempotency_key))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="idempotency_key يجب أن يكون UUID صالحًا")
+    prior = db.scalar(select(DebtPayment).where(DebtPayment.idempotency_key == key))
+    if prior:
+        if prior.debt_id != debt_id or prior.amount_piasters != body.amount_piasters:
+            raise HTTPException(status_code=409, detail="مفتاح العملية مستخدم بمحتوى مختلف")
+        debt = db.get(CustomerDebt, debt_id)
+        return {"payment_id": prior.id, "remaining_piasters": debt.remaining_piasters, "status": debt.status, "duplicate": True}
+    debt = db.get(CustomerDebt, debt_id)
+    if not debt:
+        raise HTTPException(status_code=404, detail="الدين غير موجود")
+    if body.amount_piasters > debt.remaining_piasters:
+        raise HTTPException(status_code=409, detail="قيمة التحصيل أكبر من المبلغ المتبقي")
+    debt.remaining_piasters -= body.amount_piasters
+    debt.status = "paid" if debt.remaining_piasters == 0 else "partial"
+    payment = DebtPayment(debt_id=debt.id, user_id=user.id, amount_piasters=body.amount_piasters, idempotency_key=key)
+    db.add(payment)
+    db.add(AuditLog(user_id=user.id, action="debt.payment", entity_id=debt.id, details_json=json.dumps({"payment_piasters": body.amount_piasters, "remaining_piasters": debt.remaining_piasters})))
+    db.commit()
+    return {"payment_id": payment.id, "remaining_piasters": debt.remaining_piasters, "status": debt.status, "duplicate": False}
+
+@app.post("/api/v1/expenses", status_code=201)
+def create_expense(body: ExpenseInput, user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
+    expense = Expense(user_id=user.id, **body.model_dump())
+    db.add(expense)
+    db.flush()
+    db.add(AuditLog(user_id=user.id, action="expense.create", entity_id=expense.id, details_json=json.dumps(body.model_dump(), ensure_ascii=False)))
+    db.commit()
+    return {"id": expense.id, "title": expense.title, "amount_piasters": expense.amount_piasters}
+
+@app.get("/api/v1/expenses")
+def list_expenses(user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
+    return [{"id": x.id, "title": x.title, "amount_piasters": x.amount_piasters, "notes": x.notes, "created_at": x.created_at.isoformat()} for x in db.scalars(select(Expense).order_by(Expense.created_at.desc()).limit(1000)).all()]
+
+@app.get("/api/v1/dashboard")
+def dashboard(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    products = db.scalars(select(Product).where(Product.active.is_(True))).all()
+    debts = db.scalars(select(CustomerDebt).where(CustomerDebt.remaining_piasters > 0)).all()
+    sales = db.scalars(select(Sale)).all()
+    purchases = db.scalars(select(Purchase)).all()
+    expenses = db.scalars(select(Expense)).all()
+    return {
+        "products_count": len(products),
+        "stock_units": sum(p.quantity for p in products),
+        "low_stock_count": sum(1 for p in products if p.quantity <= 3),
+        "sales_total_piasters": sum(x.total_piasters for x in sales),
+        "purchases_total_piasters": sum(x.total_piasters for x in purchases),
+        "debts_remaining_piasters": sum(x.remaining_piasters for x in debts),
+        "expenses_total_piasters": sum(x.amount_piasters for x in expenses),
+        "open_debts_count": len(debts),
+    }
+
+Base.metadata.create_all(engine)
