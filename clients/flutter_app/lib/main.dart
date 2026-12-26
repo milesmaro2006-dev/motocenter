@@ -26,7 +26,7 @@ Future<void> main() async {
 class LocalStore {
   LocalStore._();
   static final instance = LocalStore._();
-  static const _cacheTables = {'customers', 'suppliers', 'purchases', 'debts', 'expenses'};
+  static const _cacheTables = {'customers', 'suppliers', 'purchases', 'debts', 'expenses', 'work_orders'};
   Database? _db;
   Database get db => _db!;
 
@@ -36,6 +36,7 @@ class LocalStore {
     await db.execute('CREATE TABLE IF NOT EXISTS purchases(id TEXT PRIMARY KEY, supplier_id TEXT, total_piasters INTEGER NOT NULL, created_at TEXT)');
     await db.execute('CREATE TABLE IF NOT EXISTS debts(id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, original_piasters INTEGER NOT NULL, remaining_piasters INTEGER NOT NULL, status TEXT NOT NULL, due_date TEXT)');
     await db.execute('CREATE TABLE IF NOT EXISTS expenses(id TEXT PRIMARY KEY, title TEXT NOT NULL, amount_piasters INTEGER NOT NULL, notes TEXT, created_at TEXT)');
+    await db.execute('CREATE TABLE IF NOT EXISTS work_orders(id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, motorcycle TEXT, complaint TEXT NOT NULL, diagnosis TEXT, status TEXT NOT NULL, labor_cost_piasters INTEGER NOT NULL, created_at TEXT, updated_at TEXT)');
   }
 
   Future<void> open() async {
@@ -111,12 +112,16 @@ class LocalStore {
         'purchase.create': 'purchases',
         'debt.create': 'debts',
         'expense.create': 'expenses',
+        'work_order.create': 'work_orders',
+        'work_order.status': 'work_orders',
       };
       for (final event in unresolved) {
         if (tableByEvent[event['event_type']] != table) continue;
         final eventType = event['event_type'];
         final payload = jsonDecode(event['payload'] as String) as Map<String, dynamic>;
-        final localId = eventType == 'purchase.create' ? event['event_id'] : payload['id'];
+        final localId = eventType == 'purchase.create'
+            ? event['event_id']
+            : eventType == 'work_order.status' ? payload['work_order_id'] : payload['id'];
         if (localId != null) preserveIds.add(localId.toString());
       }
 
@@ -216,6 +221,25 @@ class LocalStore {
         'state': 'pending',
       });
       await txn.insert('purchases', purchaseRow, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    return eventId;
+  }
+
+  Future<String> queueWorkOrderStatus(String workOrderId, String status) async {
+    const allowed = {'open', 'in_progress', 'waiting_parts', 'completed', 'delivered', 'cancelled'};
+    if (!allowed.contains(status)) throw ArgumentError.value(status, 'status');
+    final eventId = _uuid();
+    final now = DateTime.now().toUtc().toIso8601String();
+    await db.transaction((txn) async {
+      final changed = await txn.update('work_orders', {'status': status, 'updated_at': now}, where: 'id = ?', whereArgs: [workOrderId]);
+      if (changed != 1) throw Exception('أمر الصيانة غير موجود محليًا');
+      await txn.insert('outbox', {
+        'event_id': eventId,
+        'event_type': 'work_order.status',
+        'payload': jsonEncode({'work_order_id': workOrderId, 'status': status}),
+        'created_at': now,
+        'state': 'pending',
+      });
     });
     return eventId;
   }
