@@ -634,7 +634,7 @@ class _HomePageState extends State<HomePage> {
       ),
       WorkOrdersPage(canUpdate: role != 'cashier'),
       if (role != 'technician') DebtsPage(canManage: true),
-      if (role == 'owner') const EmployeesPage(),
+      if (role == 'owner') EmployeesPage(currentUserId: widget.user['id'].toString()),
       if (manager)
         const CachedEntityPage(
           title: 'الموردون', apiPath: '/api/v1/suppliers', eventType: 'supplier.create',
@@ -1335,7 +1335,8 @@ class _DebtsPageState extends State<DebtsPage> {
 }
 
 class EmployeesPage extends StatefulWidget {
-  const EmployeesPage({super.key});
+  final String currentUserId;
+  const EmployeesPage({super.key, required this.currentUserId});
   @override
   State<EmployeesPage> createState() => _EmployeesPageState();
 }
@@ -1415,6 +1416,34 @@ class _EmployeesPageState extends State<EmployeesPage> {
     }
   }
 
+  Future<void> toggleStatus(Map<String, Object?> user) async {
+    final id = user['id']?.toString();
+    if (id == null || id == widget.currentUserId) return;
+    final active = user['active'] == true;
+    final name = (user['full_name'] ?? user['username'] ?? '').toString();
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(active ? 'تعطيل حساب الموظف' : 'تفعيل حساب الموظف'),
+        content: Text(active
+            ? 'سيتم منع $name من تسجيل الدخول وإبطال جلساته الحالية. هل تريد المتابعة؟'
+            : 'سيُسمح لـ $name بتسجيل الدخول مرة أخرى. هل تريد المتابعة؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(active ? 'تعطيل الحساب' : 'تفعيل الحساب')),
+        ],
+      ),
+    );
+    if (accepted != true) return;
+    try {
+      await Api.postJson('/api/v1/users/$id/status', {'active': !active});
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(active ? 'تم تعطيل الحساب وإبطال الجلسات' : 'تم تفعيل الحساب')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('الموظفون والصلاحيات'), actions: [
@@ -1436,7 +1465,14 @@ class _EmployeesPageState extends State<EmployeesPage> {
                   leading: CircleAvatar(child: Icon(active ? Icons.person : Icons.person_off)),
                   title: Text((item['full_name'] ?? '').toString()),
                   subtitle: Text((item['username'] ?? '').toString() + ' • ' + _roleName(item['role'])),
-                  trailing: Text(active ? 'نشط' : 'موقوف', style: TextStyle(color: active ? Colors.greenAccent : Colors.redAccent)),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(active ? 'نشط' : 'موقوف', style: TextStyle(color: active ? Colors.greenAccent : Colors.redAccent)),
+                    IconButton(
+                      tooltip: active ? 'تعطيل الحساب' : 'تفعيل الحساب',
+                      onPressed: item['id'] == widget.currentUserId ? null : () => toggleStatus(item),
+                      icon: Icon(active ? Icons.person_off_outlined : Icons.person_outline),
+                    ),
+                  ]),
                 );
               },
             ),
