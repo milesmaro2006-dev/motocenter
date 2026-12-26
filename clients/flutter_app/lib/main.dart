@@ -97,7 +97,7 @@ class LocalStore {
 
   Future<List<Map<String, Object?>>> cachedRows(String table) {
     if (!_cacheTables.contains(table)) throw ArgumentError.value(table, 'table');
-    return db.query(table, orderBy: table == 'expenses' || table == 'purchases' ? 'created_at DESC' : table == 'debts' ? 'id DESC' : 'name');
+    return db.query(table, orderBy: table == 'expenses' || table == 'purchases' || table == 'work_orders' ? 'created_at DESC' : table == 'debts' ? 'id DESC' : 'name');
   }
 
   Future<void> replaceRows(String table, List<dynamic> items) async {
