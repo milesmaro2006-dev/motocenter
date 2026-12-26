@@ -12,7 +12,7 @@ client = TestClient(app)
 
 
 def owner_token():
-    username = "owner_" + uuid.uuid4().hex[:8]
+    username = "testowner"
     setup = client.post(
         "/api/v1/setup/owner",
         headers={"X-Bootstrap-Key": os.environ["BOOTSTRAP_KEY"]},
