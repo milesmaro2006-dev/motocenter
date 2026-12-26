@@ -73,6 +73,8 @@ class LocalStore {
       db.query('outbox', where: "state = 'conflict'", orderBy: 'created_at DESC', limit: 50);
   Future<void> markEvent(String id, String state, [String? error]) =>
       db.update('outbox', {'state': state, 'error': error}, where: 'event_id = ?', whereArgs: [id]);
+  Future<void> retryEvent(String id) =>
+      db.update('outbox', {'state': 'pending', 'error': null}, where: 'event_id = ? AND state = ?', whereArgs: [id, 'conflict']);
 }
 
 String _uuid() {
@@ -151,19 +153,49 @@ class Api {
     return jsonDecode(response.body) as List<dynamic>;
   }
   static Future<void> pushPending() async {
-    final pending = await LocalStore.instance.pending(limit: 100);
-    if (pending.isEmpty) return;
-    final events = pending.map((e) => {'event_id': e['event_id'], 'event_type': e['event_type'], 'payload': jsonDecode(e['payload'] as String)}).toList();
-    var response = await http.post(await endpoint('/api/v1/sync/push'), headers: await headers(), body: jsonEncode({'device_id': await deviceId(), 'events': events})).timeout(const Duration(seconds: 20));
-    if (response.statusCode == 401) {
-      await refreshTokens();
-      response = await http.post(await endpoint('/api/v1/sync/push'), headers: await headers(), body: jsonEncode({'device_id': await deviceId(), 'events': events})).timeout(const Duration(seconds: 20));
-    }
-    if (response.statusCode != 200) throw Exception('فشلت المزامنة (${response.statusCode})');
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    for (final result in data['results'] as List<dynamic>) {
-      final row = result as Map<String, dynamic>;
-      await LocalStore.instance.markEvent(row['event_id'] as String, row['status'] == 'accepted' ? 'synced' : 'conflict', row['reason']?.toString());
+    // The API accepts at most 100 events per request. Drain every batch before
+    // refreshing the product cache, otherwise unsent local sales could be hidden.
+    while (true) {
+      final pending = await LocalStore.instance.pending(limit: 100);
+      if (pending.isEmpty) break;
+      final events = pending.map((e) => {
+        'event_id': e['event_id'],
+        'event_type': e['event_type'],
+        'payload': jsonDecode(e['payload'] as String),
+      }).toList();
+      final expectedIds = events.map((e) => e['event_id'] as String).toSet();
+      Future<http.Response> send() async => http.post(
+        await endpoint('/api/v1/sync/push'),
+        headers: await headers(),
+        body: jsonEncode({'device_id': await deviceId(), 'events': events}),
+      ).timeout(const Duration(seconds: 20));
+
+      var response = await send();
+      if (response.statusCode == 401) {
+        await refreshTokens();
+        response = await send();
+      }
+      if (response.statusCode != 200) throw Exception('فشلت المزامنة (${response.statusCode})');
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final results = data['results'];
+      if (results is! List) throw Exception('استجابة المزامنة غير صالحة');
+      final seenIds = <String>{};
+      for (final result in results) {
+        final row = result as Map<String, dynamic>;
+        final eventId = row['event_id']?.toString();
+        if (eventId == null || !expectedIds.contains(eventId) || !seenIds.add(eventId)) {
+          throw Exception('استجابة المزامنة لا تطابق العمليات المرسلة');
+        }
+        await LocalStore.instance.markEvent(
+          eventId,
+          row['status'] == 'accepted' ? 'synced' : 'conflict',
+          row['reason']?.toString(),
+        );
+      }
+      if (seenIds.length != expectedIds.length) {
+        throw Exception('الخادم لم يؤكد كل العمليات؛ ستظل غير المؤكدة في قائمة الانتظار');
+      }
     }
     await LocalStore.instance.replaceProducts(await fetchProducts());
   }
@@ -294,6 +326,14 @@ class _HomePageState extends State<HomePage> {
     } catch (_) { online = false; message = 'غير متصل — البيانات المحلية'; }
     finally { await refreshLocal(); if (mounted) setState(() => busy = false); }
   }
+  Future<void> retryConflict(Map<String, Object?> event) async {
+    final id = event['event_id']?.toString();
+    if (id == null) return;
+    await LocalStore.instance.retryEvent(id);
+    await refreshLocal();
+    await sync();
+  }
+
   Future<void> sell(Map<String, Object?> product) async {
     final qty = TextEditingController(text: '1');
     final chosen = await showDialog<int>(context: context, builder: (context) => AlertDialog(title: Text('بيع ${product['name']}'), content: TextField(controller: qty, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الكمية')), actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(context, int.tryParse(qty.text)), child: const Text('تأكيد'))]));
@@ -326,12 +366,15 @@ class _HomePageState extends State<HomePage> {
             if (conflicts.isNotEmpty) ...[
               const SizedBox(height: 6),
               Text('عمليات مرفوضة تحتاج مراجعة: ${conflicts.length}', style: const TextStyle(color: Colors.orangeAccent, fontWeight: FontWeight.bold)),
-              ...conflicts.take(3).map((event) => Text(
-                '${event['created_at']}: ${event['error'] ?? 'تعذر اعتماد العملية'}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white70, fontSize: 12),
-              )),
+              ...conflicts.take(3).map((event) => Row(children: [
+                Expanded(child: Text(
+                  '${event['created_at']}: ${event['error'] ?? 'تعذر اعتماد العملية'}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                )),
+                TextButton(onPressed: busy ? null : () => retryConflict(event), child: const Text('إعادة المحاولة')),
+              ])),
               if (conflicts.length > 3) Text('و${conflicts.length - 3} عمليات أخرى', style: const TextStyle(color: Colors.white54, fontSize: 12)),
             ],
           ]),
