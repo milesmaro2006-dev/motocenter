@@ -503,9 +503,14 @@ def pay_debt(debt_id: str, body: PaymentInput, user: User = Depends(require_role
     debt = db.get(CustomerDebt, debt_id)
     if not debt:
         raise HTTPException(status_code=404, detail="الدين غير موجود")
-    if body.amount_piasters > debt.remaining_piasters:
-        raise HTTPException(status_code=409, detail="قيمة التحصيل أكبر من المبلغ المتبقي")
-    debt.remaining_piasters -= body.amount_piasters
+    changed = db.execute(
+        update(CustomerDebt)
+        .where(CustomerDebt.id == debt_id, CustomerDebt.remaining_piasters >= body.amount_piasters)
+        .values(remaining_piasters=CustomerDebt.remaining_piasters - body.amount_piasters)
+    )
+    if changed.rowcount != 1:
+        raise HTTPException(status_code=409, detail="قيمة التحصيل أكبر من المتبقي أو تم تحديث الدين بالتزامن")
+    db.refresh(debt)
     debt.status = "paid" if debt.remaining_piasters == 0 else "partial"
     payment = DebtPayment(debt_id=debt.id, user_id=user.id, amount_piasters=body.amount_piasters, idempotency_key=key)
     db.add(payment)
