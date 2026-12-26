@@ -560,6 +560,7 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       const DebtsPage(),
+      if (role == 'owner') const EmployeesPage(),
       if (manager)
         const CachedEntityPage(
           title: 'الموردون', apiPath: '/api/v1/suppliers', eventType: 'supplier.create',
@@ -587,6 +588,7 @@ class _HomePageState extends State<HomePage> {
       const NavigationDestination(icon: Icon(Icons.inventory_2_outlined), selectedIcon: Icon(Icons.inventory_2), label: 'المخزون'),
       const NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'العملاء'),
       const NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'الديون'),
+      if (role == 'owner') const NavigationDestination(icon: Icon(Icons.badge_outlined), selectedIcon: Icon(Icons.badge), label: 'الموظفون'),
       if (manager) const NavigationDestination(icon: Icon(Icons.local_shipping_outlined), selectedIcon: Icon(Icons.local_shipping), label: 'الموردون'),
       if (manager) const NavigationDestination(icon: Icon(Icons.shopping_cart_outlined), selectedIcon: Icon(Icons.shopping_cart), label: 'المشتريات'),
       if (manager) const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'المصروفات'),
@@ -1250,3 +1252,112 @@ class _DebtsPageState extends State<DebtsPage> {
   );
 }
 
+class EmployeesPage extends StatefulWidget {
+  const EmployeesPage({super.key});
+  @override
+  State<EmployeesPage> createState() => _EmployeesPageState();
+}
+
+class _EmployeesPageState extends State<EmployeesPage> {
+  List<Map<String, Object?>> users = [];
+  bool loading = false;
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  Future<void> load() async {
+    setState(() => loading = true);
+    try {
+      final rows = await Api.getJson('/api/v1/users') as List<dynamic>;
+      users = rows.map((x) => Map<String, Object?>.from(x as Map)).toList();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> addEmployee() async {
+    final fullName = TextEditingController();
+    final username = TextEditingController();
+    final password = TextEditingController();
+    String role = 'cashier';
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, setDialog) => AlertDialog(
+        title: const Text('إضافة موظف'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: fullName, decoration: const InputDecoration(labelText: 'الاسم بالكامل')),
+          TextField(controller: username, decoration: const InputDecoration(labelText: 'اسم المستخدم')),
+          TextField(controller: password, obscureText: true, decoration: const InputDecoration(labelText: 'كلمة المرور (12 حرفًا على الأقل)')),
+          DropdownButtonFormField<String>(
+            value: role,
+            decoration: const InputDecoration(labelText: 'الصلاحية'),
+            items: const [
+              DropdownMenuItem(value: 'manager', child: Text('مدير')),
+              DropdownMenuItem(value: 'cashier', child: Text('كاشير')),
+              DropdownMenuItem(value: 'technician', child: Text('فني')),
+            ],
+            onChanged: (value) => setDialog(() => role = value ?? 'cashier'),
+          ),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('إنشاء الحساب')),
+        ],
+      )),
+    );
+    if (accepted != true) { fullName.dispose(); username.dispose(); password.dispose(); return; }
+    try {
+      if (password.text.length < 12) throw Exception('كلمة المرور يجب ألا تقل عن 12 حرفًا');
+      await Api.postJson('/api/v1/users?role=' + role, {
+        'username': username.text.trim(),
+        'full_name': fullName.text.trim(),
+        'password': password.text,
+      });
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إنشاء حساب الموظف')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally {
+      fullName.dispose(); username.dispose(); password.dispose();
+    }
+  }
+
+  String _roleName(dynamic role) {
+    switch (role) {
+      case 'owner': return 'المالك';
+      case 'manager': return 'مدير';
+      case 'cashier': return 'كاشير';
+      case 'technician': return 'فني';
+      default: return role.toString();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('الموظفون والصلاحيات'), actions: [
+      IconButton(onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+      IconButton(onPressed: addEmployee, icon: const Icon(Icons.person_add_alt_1)),
+    ]),
+    body: users.isEmpty
+        ? const Center(child: Text('لا توجد حسابات موظفين.'))
+        : RefreshIndicator(
+            onRefresh: load,
+            child: ListView.separated(
+              padding: const EdgeInsets.all(10),
+              itemCount: users.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final item = users[index];
+                final active = item['active'] == true;
+                return ListTile(
+                  leading: CircleAvatar(child: Icon(active ? Icons.person : Icons.person_off)),
+                  title: Text((item['full_name'] ?? '').toString()),
+                  subtitle: Text((item['username'] ?? '').toString() + ' • ' + _roleName(item['role'])),
+                  trailing: Text(active ? 'نشط' : 'موقوف', style: TextStyle(color: active ? Colors.greenAccent : Colors.redAccent)),
+                );
+              },
+            ),
+          ),
+  );
+}
