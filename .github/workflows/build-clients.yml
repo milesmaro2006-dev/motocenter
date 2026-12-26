@@ -1,4 +1,7 @@
 name: Build Windows and Android clients
+concurrency:
+  group: motocenter-clients-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
     branches: ["release/**"]
