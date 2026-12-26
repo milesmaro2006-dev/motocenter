@@ -84,7 +84,7 @@ class LocalStore {
     });
   }
   Future<List<Map<String, Object?>>> pending({int limit = 100}) =>
-      db.query('outbox', where: "state = 'pending'", orderBy: 'created_at', limit: limit);
+      db.query('outbox', where: "state = 'pending'", orderBy: 'created_at ASC, rowid ASC', limit: limit);
   Future<int> pendingCount() async =>
       Sqflite.firstIntValue(await db.rawQuery("SELECT COUNT(*) FROM outbox WHERE state = 'pending'")) ?? 0;
   Future<List<Map<String, Object?>>> conflicts() =>
