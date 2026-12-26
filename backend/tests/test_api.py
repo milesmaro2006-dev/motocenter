@@ -165,3 +165,129 @@ def test_malformed_offline_sale_is_rejected_without_server_error():
     assert result["status"] == "rejected"
     assert result["code"] == 422
 
+
+
+def test_offline_customer_debt_payment_and_expense_sync():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    customer_id = str(uuid.uuid4())
+    customer_event = str(uuid.uuid4())
+    debt_id = str(uuid.uuid4())
+    debt_event = str(uuid.uuid4())
+    payment_event = str(uuid.uuid4())
+    expense_id = str(uuid.uuid4())
+    expense_event = str(uuid.uuid4())
+    batch = {
+        "device_id": "offline-cashier-device",
+        "events": [
+            {
+                "event_id": customer_event,
+                "event_type": "customer.create",
+                "payload": {"id": customer_id, "name": "Offline Customer", "phone": "01011112222", "motorcycle": "Scooter"},
+            },
+            {
+                "event_id": debt_event,
+                "event_type": "debt.create",
+                "payload": {"id": debt_id, "customer_id": customer_id, "amount_piasters": 10000},
+            },
+            {
+                "event_id": payment_event,
+                "event_type": "debt.payment",
+                "payload": {"debt_id": debt_id, "amount_piasters": 2500},
+            },
+            {
+                "event_id": expense_event,
+                "event_type": "expense.create",
+                "payload": {"id": expense_id, "title": "Offline shop expense", "amount_piasters": 500, "notes": "queued offline"},
+            },
+        ],
+    }
+    response = client.post("/api/v1/sync/push", headers=headers, json=batch)
+    assert response.status_code == 200, response.text
+    results = response.json()["results"]
+    assert all(item["status"] == "accepted" for item in results), results
+    customers = client.get("/api/v1/customers", headers=headers).json()
+    assert any(item["id"] == customer_id for item in customers)
+    debts = client.get("/api/v1/debts", headers=headers).json()
+    debt = next(item for item in debts if item["id"] == debt_id)
+    assert debt["remaining_piasters"] == 7500
+    assert debt["status"] == "partial"
+    owner_expenses = client.get("/api/v1/expenses", headers=headers)
+    assert owner_expenses.status_code == 200, owner_expenses.text
+    assert any(item["id"] == expense_id for item in owner_expenses.json())
+    replay = client.post("/api/v1/sync/push", headers=headers, json=batch)
+    assert replay.status_code == 200, replay.text
+    assert all(item["status"] == "accepted" for item in replay.json()["results"])
+
+
+def test_offline_supplier_and_purchase_sync_updates_stock_once():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    product = client.post(
+        "/api/v1/products",
+        headers=headers,
+        json={
+            "sku": "OFFLINE-PURCHASE-" + uuid.uuid4().hex[:8],
+            "name": "Offline Purchase Test",
+            "quantity": 2,
+            "purchase_price_piasters": 1000,
+            "sale_price_piasters": 1500,
+        },
+    )
+    assert product.status_code == 201, product.text
+    supplier_id = str(uuid.uuid4())
+    supplier_event = str(uuid.uuid4())
+    purchase_event = str(uuid.uuid4())
+    batch = {
+        "device_id": "offline-manager-device",
+        "events": [
+            {
+                "event_id": supplier_event,
+                "event_type": "supplier.create",
+                "payload": {"id": supplier_id, "name": "Offline Supplier", "phone": "01022223333"},
+            },
+            {
+                "event_id": purchase_event,
+                "event_type": "purchase.create",
+                "payload": {
+                    "supplier_id": supplier_id,
+                    "lines": [{"product_id": product.json()["id"], "quantity": 4, "unit_cost_piasters": 900}],
+                },
+            },
+        ],
+    }
+    response = client.post("/api/v1/sync/push", headers=headers, json=batch)
+    assert response.status_code == 200, response.text
+    assert all(item["status"] == "accepted" for item in response.json()["results"])
+    updated = client.get("/api/v1/products", headers=headers).json()
+    item = next(x for x in updated if x["id"] == product.json()["id"])
+    assert item["quantity"] == 6
+    replay = client.post("/api/v1/sync/push", headers=headers, json=batch)
+    assert replay.status_code == 200, replay.text
+    updated_again = client.get("/api/v1/products", headers=headers).json()
+    item_again = next(x for x in updated_again if x["id"] == product.json()["id"])
+    assert item_again["quantity"] == 6
+
+
+def test_cashier_cannot_sync_supplier_or_expense():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    username = "offline_cashier_" + uuid.uuid4().hex[:8]
+    created = client.post(
+        "/api/v1/users?role=cashier",
+        headers=headers,
+        json={"username": username, "full_name": "Offline Cashier", "password": "Strong-Test-Pass-123"},
+    )
+    assert created.status_code == 201, created.text
+    login = client.post("/api/v1/auth/login", json={"username": username, "password": "Strong-Test-Pass-123"})
+    cashier_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    batch = {
+        "device_id": "cashier-restricted-device",
+        "events": [
+            {"event_id": str(uuid.uuid4()), "event_type": "supplier.create", "payload": {"id": str(uuid.uuid4()), "name": "Forbidden Supplier"}},
+            {"event_id": str(uuid.uuid4()), "event_type": "expense.create", "payload": {"id": str(uuid.uuid4()), "title": "Forbidden Expense", "amount_piasters": 100}},
+        ],
+    }
+    response = client.post("/api/v1/sync/push", headers=cashier_headers, json=batch)
+    assert response.status_code == 200, response.text
+    assert [x["code"] for x in response.json()["results"]] == [403, 403]
