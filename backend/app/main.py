@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -60,6 +61,15 @@ class Product(Base):
     sale_price_piasters: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class RefreshSession(Base):
+    __tablename__ = "refresh_sessions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 class SyncEvent(Base):
     __tablename__ = "sync_events"
@@ -173,12 +183,47 @@ def setup_owner(body: OwnerSetup, x_bootstrap_key: str | None = Header(default=N
     db.refresh(user)
     return {"id": user.id, "username": user.username, "role": user.role}
 
+def issue_refresh_token(user: User, db: Session) -> str:
+    raw = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    db.add(RefreshSession(user_id=user.id, token_hash=digest, expires_at=datetime.now(timezone.utc) + timedelta(days=30)))
+    return raw
+
 @app.post("/api/v1/auth/login")
 def login(body: LoginInput, db: Session = Depends(db_session)):
     user = db.scalar(select(User).where(User.username == body.username.lower()))
     if not user or not user.active or not password_hash.verify(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="اسم المستخدم أو كلمة المرور غير صحيحة")
-    return {"access_token": issue_token(user), "token_type": "bearer", "expires_in": ACCESS_TOKEN_MINUTES * 60, "user": {"id": user.id, "username": user.username, "full_name": user.full_name, "role": user.role}}
+    refresh_token = issue_refresh_token(user, db)
+    db.commit()
+    return {"access_token": issue_token(user), "refresh_token": refresh_token, "token_type": "bearer", "expires_in": ACCESS_TOKEN_MINUTES * 60, "user": {"id": user.id, "username": user.username, "full_name": user.full_name, "role": user.role}}
+
+class RefreshInput(BaseModel):
+    refresh_token: str = Field(min_length=20, max_length=256)
+
+@app.post("/api/v1/auth/refresh")
+def refresh(body: RefreshInput, db: Session = Depends(db_session)):
+    digest = hashlib.sha256(body.refresh_token.encode()).hexdigest()
+    session = db.scalar(select(RefreshSession).where(RefreshSession.token_hash == digest, RefreshSession.revoked.is_(False)))
+    now = datetime.now(timezone.utc)
+    if not session or session.expires_at.replace(tzinfo=timezone.utc) <= now:
+        raise HTTPException(status_code=401, detail="جلسة التجديد غير صالحة؛ سجّل الدخول مجددًا")
+    user = db.get(User, session.user_id)
+    if not user or not user.active:
+        raise HTTPException(status_code=401, detail="الحساب غير نشط")
+    session.revoked = True
+    replacement = issue_refresh_token(user, db)
+    db.commit()
+    return {"access_token": issue_token(user), "refresh_token": replacement, "token_type": "bearer", "expires_in": ACCESS_TOKEN_MINUTES * 60}
+
+@app.post("/api/v1/auth/logout")
+def logout(body: RefreshInput, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    digest = hashlib.sha256(body.refresh_token.encode()).hexdigest()
+    session = db.scalar(select(RefreshSession).where(RefreshSession.token_hash == digest, RefreshSession.user_id == user.id, RefreshSession.revoked.is_(False)))
+    if session:
+        session.revoked = True
+        db.commit()
+    return {"status": "logged_out"}
 
 @app.post("/api/v1/users", status_code=201)
 def create_user(body: OwnerSetup, role: Literal["manager", "cashier", "technician"] = "cashier", owner: User = Depends(require_roles("owner")), db: Session = Depends(db_session)):
@@ -241,6 +286,7 @@ def process_sale(event: SyncItem, device_id: str, user: User, db: Session) -> di
     db.add(sale)
     for product, qty, price, cost in prepared:
         db.add(SaleLine(sale_id=sale_id, product_id=product.id, quantity=qty, unit_price_piasters=price, unit_cost_piasters=cost))
+        db.add(StockMovement(product_id=product.id, user_id=user.id, movement_type="sale", quantity_delta=-qty, reference_id=sale_id))
     result = {"status": "accepted", "event_id": event_uuid, "sale_id": sale_id, "total_piasters": total}
     db.add(SyncEvent(event_id=event_uuid, device_id=device_id, user_id=user.id, event_type=event.event_type, payload_hash=payload_hash, result_json=json.dumps(result)))
     db.add(AuditLog(user_id=user.id, action="sale.create", entity_id=sale_id, details_json=json.dumps({"event_id": event_uuid, "total_piasters": total})))
@@ -285,6 +331,7 @@ class Supplier(Base):
 class Purchase(Base):
     __tablename__ = "purchases"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    idempotency_key: Mapped[str] = mapped_column(String(36), unique=True, index=True)
     supplier_id: Mapped[str | None] = mapped_column(ForeignKey("suppliers.id"), nullable=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     total_piasters: Mapped[int] = mapped_column(Integer)
@@ -354,6 +401,7 @@ class PurchaseLineInput(BaseModel):
     unit_cost_piasters: int = Field(ge=0, le=100000000)
 
 class PurchaseInput(BaseModel):
+    idempotency_key: str
     supplier_id: str | None = None
     lines: list[PurchaseLineInput] = Field(min_length=1, max_length=200)
 
@@ -395,9 +443,16 @@ def list_suppliers(user: User = Depends(require_roles("owner", "manager")), db: 
 
 @app.post("/api/v1/purchases", status_code=201)
 def create_purchase(body: PurchaseInput, user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
+    try:
+        key = str(uuid.UUID(body.idempotency_key))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="idempotency_key يجب أن يكون UUID صالحًا")
+    prior = db.scalar(select(Purchase).where(Purchase.idempotency_key == key))
+    if prior:
+        return {"id": prior.id, "total_piasters": prior.total_piasters, "status": "already_posted"}
     if body.supplier_id and not db.get(Supplier, body.supplier_id):
         raise HTTPException(status_code=404, detail="المورد غير موجود")
-    purchase = Purchase(supplier_id=body.supplier_id, user_id=user.id, total_piasters=0)
+    purchase = Purchase(idempotency_key=key, supplier_id=body.supplier_id, user_id=user.id, total_piasters=0)
     db.add(purchase)
     db.flush()
     total = 0
@@ -490,3 +545,9 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(db_sessi
     }
 
 Base.metadata.create_all(engine)
+
+
+@app.get("/api/v1/stock/movements")
+def list_stock_movements(user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
+    rows = db.scalars(select(StockMovement).order_by(StockMovement.created_at.desc()).limit(2000)).all()
+    return [{"id": x.id, "product_id": x.product_id, "movement_type": x.movement_type, "quantity_delta": x.quantity_delta, "reference_id": x.reference_id, "created_at": x.created_at.isoformat()} for x in rows]
