@@ -270,6 +270,8 @@ def list_products(user: User = Depends(current_user), db: Session = Depends(db_s
     return [{"id": p.id, "sku": p.sku, "name": p.name, "quantity": p.quantity, "purchase_price_piasters": p.purchase_price_piasters, "sale_price_piasters": p.sale_price_piasters} for p in rows]
 
 def process_sale(event: SyncItem, device_id: str, user: User, db: Session) -> dict[str, Any]:
+    if user.role not in {"owner", "manager", "cashier"}:
+        raise HTTPException(status_code=403, detail="ليس لديك صلاحية لتسجيل المبيعات")
     try:
         event_uuid = str(uuid.UUID(event.event_id))
     except ValueError:
@@ -375,7 +377,7 @@ def process_offline_event(event: SyncItem, device_id: str, user: User, db: Sessi
 
     allowed_roles = {
         "product.create": {"owner", "manager"},
-        "customer.create": {"owner", "manager", "cashier"},
+        "customer.create": {"owner", "manager", "cashier", "technician"},
         "supplier.create": {"owner", "manager"},
         "purchase.create": {"owner", "manager"},
         "debt.create": {"owner", "manager", "cashier"},
@@ -555,7 +557,7 @@ def process_sync_event(event: SyncItem, device_id: str, user: User, db: Session)
 
 
 @app.post("/api/v1/sync/push")
-def sync_push(batch: SyncBatch, user: User = Depends(require_roles("owner", "manager", "cashier")), db: Session = Depends(db_session)):
+def sync_push(batch: SyncBatch, user: User = Depends(require_roles("owner", "manager", "cashier", "technician")), db: Session = Depends(db_session)):
     results = []
     # Each event is isolated: a rejected event does not discard earlier acknowledged events.
     for event in batch.events:
