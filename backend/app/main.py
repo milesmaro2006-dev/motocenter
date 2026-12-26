@@ -129,6 +129,9 @@ class LoginInput(BaseModel):
     username: str
     password: str
 
+class UserStatusInput(BaseModel):
+    active: bool
+
 class ProductInput(BaseModel):
     sku: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=180)
@@ -254,6 +257,45 @@ def create_user(body: OwnerSetup, role: Literal["manager", "cashier", "technicia
     db.add(user)
     db.commit()
     return {"id": user.id, "username": user.username, "role": user.role}
+
+@app.post("/api/v1/users/{user_id}/status")
+def update_user_status(
+    user_id: str,
+    body: UserStatusInput,
+    owner: User = Depends(require_roles("owner")),
+    db: Session = Depends(db_session),
+):
+    try:
+        user_uuid = str(uuid.UUID(user_id))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="معرّف المستخدم غير صالح")
+    target = db.get(User, user_uuid)
+    if not target:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    if target.id == owner.id and not body.active:
+        raise HTTPException(status_code=409, detail="لا يمكن للمالك تعطيل حسابه الحالي")
+    if target.role == "owner" and target.active and not body.active:
+        active_owners = db.scalar(
+            select(func.count(User.id)).where(User.role == "owner", User.active.is_(True))
+        ) or 0
+        if active_owners <= 1:
+            raise HTTPException(status_code=409, detail="لا يمكن تعطيل آخر حساب مالك نشط")
+    target.active = body.active
+    db.add(AuditLog(
+        user_id=owner.id,
+        action="user.status",
+        entity_id=target.id,
+        details_json=json.dumps({"active": body.active, "username": target.username}, ensure_ascii=False),
+    ))
+    if not body.active:
+        db.execute(
+            update(RefreshSession)
+            .where(RefreshSession.user_id == target.id, RefreshSession.revoked.is_(False))
+            .values(revoked=True)
+        )
+    db.commit()
+    return {"id": target.id, "active": target.active}
+
 
 @app.get("/api/v1/users")
 def list_users(owner: User = Depends(require_roles("owner")), db: Session = Depends(db_session)):
