@@ -140,6 +140,7 @@ class SyncItem(BaseModel):
     event_id: str
     event_type: Literal[
         "sale.create",
+        "product.create",
         "customer.create",
         "supplier.create",
         "purchase.create",
@@ -373,6 +374,7 @@ def process_offline_event(event: SyncItem, device_id: str, user: User, db: Sessi
         return json.loads(previous.result_json)
 
     allowed_roles = {
+        "product.create": {"owner", "manager"},
         "customer.create": {"owner", "manager", "cashier"},
         "supplier.create": {"owner", "manager"},
         "purchase.create": {"owner", "manager"},
@@ -387,7 +389,17 @@ def process_offline_event(event: SyncItem, device_id: str, user: User, db: Sessi
     entity_id = None
     entity_type = None
     try:
-        if event.event_type == "customer.create":
+        if event.event_type == "product.create":
+            body = ProductInput.model_validate(payload)
+            entity_id = str(uuid.UUID(str(payload.get("id") or uuid.uuid4())))
+            entity_type = "product"
+            if db.get(Product, entity_id) or db.scalar(select(Product.id).where(Product.sku == body.sku)):
+                raise HTTPException(status_code=409, detail="معرّف المنتج أو كوده موجود بالفعل")
+            product = Product(id=entity_id, **body.model_dump())
+            db.add(product)
+            db.add(AuditLog(user_id=user.id, action="product.create", entity_id=entity_id, details_json=json.dumps(body.model_dump(), ensure_ascii=False)))
+
+        elif event.event_type == "customer.create":
             body = CustomerInput.model_validate(payload)
             entity_id = str(uuid.UUID(str(payload.get("id") or uuid.uuid4())))
             entity_type = "customer"
