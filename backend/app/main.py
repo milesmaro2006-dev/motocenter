@@ -253,6 +253,22 @@ def create_user(body: OwnerSetup, role: Literal["manager", "cashier", "technicia
     db.commit()
     return {"id": user.id, "username": user.username, "role": user.role}
 
+@app.get("/api/v1/users")
+def list_users(owner: User = Depends(require_roles("owner")), db: Session = Depends(db_session)):
+    rows = db.scalars(select(User).order_by(User.full_name)).all()
+    return [
+        {
+            "id": item.id,
+            "username": item.username,
+            "full_name": item.full_name,
+            "role": item.role,
+            "active": item.active,
+            "created_at": item.created_at.isoformat(),
+        }
+        for item in rows
+    ]
+
+
 @app.post("/api/v1/products", status_code=201)
 def create_product(body: ProductInput, user: User = Depends(require_roles("owner", "manager")), db: Session = Depends(db_session)):
     if db.scalar(select(Product.id).where(Product.sku == body.sku)):
