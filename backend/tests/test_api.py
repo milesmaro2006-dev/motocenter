@@ -291,3 +291,84 @@ def test_cashier_cannot_sync_supplier_or_expense():
     response = client.post("/api/v1/sync/push", headers=cashier_headers, json=batch)
     assert response.status_code == 200, response.text
     assert [x["code"] for x in response.json()["results"]] == [403, 403]
+
+
+def test_offline_product_creation_and_replay():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    product_id = str(uuid.uuid4())
+    event_id = str(uuid.uuid4())
+    batch = {
+        "device_id": "manager-product-device",
+        "events": [{
+            "event_id": event_id,
+            "event_type": "product.create",
+            "payload": {
+                "id": product_id,
+                "sku": "OFFLINE-NEW-" + uuid.uuid4().hex[:8],
+                "name": "Offline Created Product",
+                "quantity": 7,
+                "purchase_price_piasters": 1200,
+                "sale_price_piasters": 1800,
+            },
+        }],
+    }
+    first = client.post("/api/v1/sync/push", headers=headers, json=batch)
+    second = client.post("/api/v1/sync/push", headers=headers, json=batch)
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["results"][0]["status"] == "accepted"
+    assert first.json()["results"][0]["entity_id"] == product_id
+    assert second.json()["results"][0]["entity_id"] == product_id
+    products = client.get("/api/v1/products", headers=headers).json()
+    item = next(x for x in products if x["id"] == product_id)
+    assert item["quantity"] == 7
+
+
+def test_offline_work_order_create_and_status_update():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    customer_id = str(uuid.uuid4())
+    customer_event = str(uuid.uuid4())
+    order_id = str(uuid.uuid4())
+    create_event = str(uuid.uuid4())
+    status_event = str(uuid.uuid4())
+    batch = {
+        "device_id": "technician-device-01",
+        "events": [
+            {
+                "event_id": customer_event,
+                "event_type": "customer.create",
+                "payload": {"id": customer_id, "name": "Work Order Customer", "phone": "01033334444"},
+            },
+            {
+                "event_id": create_event,
+                "event_type": "work_order.create",
+                "payload": {
+                    "id": order_id,
+                    "customer_id": customer_id,
+                    "motorcycle": "Motorbike 150cc",
+                    "complaint": "Engine stops after warming up",
+                    "diagnosis": "Initial inspection required",
+                    "labor_cost_piasters": 25000,
+                },
+            },
+            {
+                "event_id": status_event,
+                "event_type": "work_order.status",
+                "payload": {"work_order_id": order_id, "status": "in_progress"},
+            },
+        ],
+    }
+    response = client.post("/api/v1/sync/push", headers=headers, json=batch)
+    assert response.status_code == 200, response.text
+    assert all(x["status"] == "accepted" for x in response.json()["results"])
+    orders = client.get("/api/v1/work-orders", headers=headers)
+    assert orders.status_code == 200, orders.text
+    order = next(x for x in orders.json() if x["id"] == order_id)
+    assert order["status"] == "in_progress"
+    assert order["labor_cost_piasters"] == 25000
+    replay = client.post("/api/v1/sync/push", headers=headers, json=batch)
+    assert replay.status_code == 200, replay.text
+    orders_again = client.get("/api/v1/work-orders", headers=headers).json()
+    assert next(x for x in orders_again if x["id"] == order_id)["status"] == "in_progress"
