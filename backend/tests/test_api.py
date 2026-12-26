@@ -111,3 +111,57 @@ def test_debt_partial_payment_is_idempotent():
     assert first.json()["remaining_piasters"] == 7000
     assert again.json()["remaining_piasters"] == 7000
     assert again.json()["duplicate"] is True
+
+def test_sale_event_replay_from_another_device_is_rejected():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post(
+        "/api/v1/products",
+        headers=headers,
+        json={
+            "sku": "DEVICE-" + uuid.uuid4().hex[:10],
+            "name": "Device Replay Test",
+            "quantity": 2,
+            "purchase_price_piasters": 1000,
+            "sale_price_piasters": 2000,
+        },
+    )
+    assert created.status_code == 201, created.text
+    product_id = created.json()["id"]
+    event_id = str(uuid.uuid4())
+    payload = {"lines": [{"product_id": product_id, "quantity": 1}]}
+    accepted = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"device_id": "device-one", "events": [{"event_id": event_id, "event_type": "sale.create", "payload": payload}]},
+    )
+    replay = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={"device_id": "device-two", "events": [{"event_id": event_id, "event_type": "sale.create", "payload": payload}]},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["results"][0]["status"] == "accepted"
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["results"][0]["status"] == "rejected"
+    assert replay.json()["results"][0]["code"] == 409
+    products = client.get("/api/v1/products", headers=headers).json()
+    assert next(p for p in products if p["id"] == product_id)["quantity"] == 1
+
+
+def test_malformed_offline_sale_is_rejected_without_server_error():
+    token = owner_token()
+    headers = {"Authorization": f"Bearer {token}"}
+    response = client.post(
+        "/api/v1/sync/push",
+        headers=headers,
+        json={
+            "device_id": "malformed-device",
+            "events": [{"event_id": str(uuid.uuid4()), "event_type": "sale.create", "payload": {"lines": [None]}}],
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()["results"][0]
+    assert result["status"] == "rejected"
+    assert result["code"] == 422
+
