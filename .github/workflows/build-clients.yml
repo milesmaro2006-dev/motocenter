@@ -1,0 +1,45 @@
+name: Build Windows and Android clients
+concurrency:
+  group: motocenter-clients-${{ github.ref }}
+  cancel-in-progress: true
+on:
+  push:
+    branches: ["release/**"]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: clients/flutter_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create --platforms=windows,android --project-name motocenter .
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath ../../MotoCenter-Windows-Release.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MotoCenter-Windows-Release
+          path: MotoCenter-Windows-Release.zip
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/flutter_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create --platforms=windows,android --project-name motocenter .
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MotoCenter-Android-APK
+          path: clients/flutter_app/build/app/outputs/flutter-apk/app-release.apk
